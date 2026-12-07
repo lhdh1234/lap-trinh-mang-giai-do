@@ -1,0 +1,69 @@
+# Kiến trúc đề xuất
+
+## Nguyên tắc
+
+- Server nắm quyền quyết định. Client chỉ gửi ý định và hiển thị snapshot/sự kiện do server trả về; mọi chi phí, quyền sở hữu, câu trả lời và kết quả đều được kiểm tra ở server.
+- Chia ranh giới rõ: `client/ui` (ncursesw và điều khiển), `client/net` (TCP và codec), `server/net` (kết nối/protocol), `server/game` (nghiệp vụ), `common` (kiểu dữ liệu, codec và cấu hình luật dùng chung), `tests` (kiểm tra từng phase).
+- Dùng một cấu hình luật chung cho chu kỳ, thời lượng, số mỏ/lâu đài, sản lượng, vật phẩm; tránh định nghĩa trùng ở UI và game logic. Server dùng các giá trị đó để xác thực.
+- Mọi thay đổi trạng thái trận được tuần tự hóa trong một vòng lặp sự kiện của tiến trình trận. Không để nhiều luồng cùng sửa trạng thái game.
+
+## Cấu trúc thư mục dự kiến
+
+```text
+.
+├── AGENTS.md
+├── CLAUDE.md
+├── Makefile
+├── include/conquest/       # Header public nội bộ
+├── common/                 # Codec, kiểu dữ liệu, cấu hình luật
+├── client/
+│   ├── main.c
+│   ├── net/                # TCP client và framing
+│   └── ui/                 # ncursesw, màn hình, input
+├── server/
+│   ├── main.c              # Supervisor/listener
+│   ├── net/                # Accept, poll, codec phía server
+│   └── game/               # State và luật authoritative
+├── tests/                  # Kiểm tra theo phase
+├── docs/                   # Đặc tả, kiến trúc, trạng thái
+└── build/                  # Sản phẩm build (không commit)
+```
+
+Đây là bố cục mục tiêu, chưa tạo trong Phase 0 ngoài `docs/` và hai hướng dẫn gốc. Có thể điều chỉnh khi triển khai nếu giữ được ranh giới thành phần.
+
+## Sơ đồ thành phần
+
+```text
+┌──────────────────── Linux Terminal ────────────────────┐
+│ Client: ncursesw UI ── client controller ── TCP codec  │
+└──────────────────────────────┬─────────────────────────┘
+                               │ TCP, framed messages
+┌──────────────────────────────▼─────────────────────────┐
+│ Server supervisor (accept, lifecycle, reap children)   │
+│     └── fork: match worker (authoritative game state)   │
+│           ├── poll loop + nonblocking TCP sockets       │
+│           ├── game rules / timer events                  │
+│           └── pthread logger → bounded queue             │
+└────────────────────────────────────────────────────────┘
+```
+
+## Processes, threads, I/O
+
+- **`fork`:** server supervisor accepts/validates initial connection and assigns it to a match worker; each worker process owns one match's state and clients. Process boundary isolates match lifetimes and makes `fork` serve lifecycle/concurrency rather than decorative use. Supervisor reaps workers (`SIGCHLD`/`waitpid`) and tracks assignments. Shared mutable game state is not shared between processes. Cross-match account coordination/persistence is deferred until authentication/storage requirements are confirmed.
+- **`pthread`:** one bounded asynchronous log-writer thread per worker drains a synchronized queue. It handles disk logging so a slow filesystem does not stall authoritative game logic; queue capacity and overflow policy must be documented/implemented (recommended: drop low-priority diagnostic entries, preserve game state and never block indefinitely). The worker's main thread alone mutates match state. If durable logs are not required, revisit this thread's scope rather than adding threads to mutate gameplay.
+- **I/O multiplexing:** `poll` in each worker watches all client sockets and the logger/timer notification descriptor, supporting many clients without one thread per socket. Supervisor uses `poll` for listening/control descriptors.
+- **Advanced I/O:** nonblocking TCP sockets, incremental frame parsing, queued partial writes, and `readv`/`writev` where useful for header/payload buffers. Handle `EINTR`, `EAGAIN`/`EWOULDBLOCK`, peer close and backpressure. Avoid signal-driven socket I/O; signal handlers only notify lifecycle events safely. Timer notifications wake the poll loop; game state updates happen in its owner thread.
+
+## State ownership and flow
+
+1. Client UI emits an intent (join, move, answer, build, attack, chat, inspect).
+2. Client network layer encodes a versioned frame and writes it over TCP.
+3. Worker decodes and validates framing, session, permissions, ranges, phase and costs.
+4. Game logic applies a valid intent atomically, schedules resource/timer changes, and emits an event or state update.
+5. Worker serializes updates to relevant clients; client renders them without authoritative local mutation.
+
+Server-side state conceptually includes match phase/deadline, teams/members/resources, player positions, mining-site progress, castle owner/defense/question generation, weapon availability, and connected session mapping. Exact schemas are deferred to implementation phases and open rules.
+
+## Errors and lifecycle
+
+Malformed frames or unsupported versions receive a protocol error when safe to reply, then close if the stream cannot be recovered. Disconnect removes transport presence but does not silently transfer ownership or change resources; reconnection policy is an open requirement. Worker termination must close client sockets and report completion to supervisor. Signal handlers should set flags or write to a self-pipe, not perform game logic or complex I/O.
