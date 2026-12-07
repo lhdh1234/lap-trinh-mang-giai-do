@@ -2,13 +2,21 @@
 
 ## Hiện tại
 
-- **Phase:** 6 — Multiplayer Synchronization: **đã cài đặt và kiểm thử, chờ nghiệm thu** (mục "Phase 6" ngay dưới; nhánh `phase6-multiplayer`, **chưa commit**). Phase 7 chưa bắt đầu. Phase 3/4/5 vẫn **chưa được nghiệm thu**; Sixel trên Windows Terminal thật **chưa kiểm tra**.
+- **Phase:** 7 — Testing & Optimization: **đã chạy, chờ nghiệm thu** (mục "Phase 7" ngay dưới; nhánh `phase7-testing`, chưa commit). Phase 8 chưa bắt đầu. Phase 6 được lưu ở commit WIP `e56d6c1` (nhánh `checkpoint/phase6-unaccepted`, chưa nghiệm thu).
+- (trước đó) Phase 6 — Multiplayer Synchronization: **đã cài đặt và kiểm thử, chờ nghiệm thu** (mục "Phase 6" ngay dưới; nhánh `phase6-multiplayer`, **chưa commit**). Phase 7 chưa bắt đầu. Phase 3/4/5 vẫn **chưa được nghiệm thu**; Sixel trên Windows Terminal thật **chưa kiểm tra**.
 - (trước đó) Phase 5 — Castle & Combat: **đã cài đặt và kiểm thử, chờ nghiệm thu** (mục "Phase 5" ngay dưới). Phase 6 chưa bắt đầu. Phase 4 (Game Engine) vẫn chờ nghiệm thu như trước.
 - **Checkpoint Git:** Phase 3 + Phase 4 (chưa nghiệm thu) được lưu ở commit `92c6005` trên nhánh `checkpoint/phase3-4-unaccepted`; nhánh làm việc hiện tại `phase5-castle-combat`. Mã Phase 5 **chưa commit** (chờ nghiệm thu).
 - **Checkpoint Phase 3:** đã cài đặt và kiểm thử (mục "Phase 3" bên dưới) nhưng **chưa commit** vì còn một tiêu chí nghiệm thu chưa được xác nhận: **Sixel trên Windows Terminal thật** (người dùng chưa xác nhận). Khi có xác nhận: cập nhật mục này + `ROADMAP.md`, rồi commit `Complete Phase 3: Authentication, lobby and match handoff`. Mã Phase 3 và Phase 4 hiện cùng nằm trong working tree; khi tách commit cần chọn file/hunk cẩn thận (Phase 4 sửa chung `protocol.*`, `server.h`, `worker.c`, `match.c`, `client_model.*`, `ui.h`, `renderer.c`, `hires.c`, `ui_client.c`, `Makefile`).
 - **Phase 2:** Network Core đã nghiệm thu, commit `7291aea`. **Phase 1:** Battlefield UI nghiệm thu, commit `105c2b5`.
 - **Git:** mã Phase 3 và Phase 4 **chưa commit** (chờ nghiệm thu); `.vscode/` không được commit.
 - **Client thật** (`make term`) chơi được vòng khai thác; `make ui-demo` vẫn là mock độc lập.
+
+## Phase 7 — Testing & Optimization (2026-12-08)
+- **Không có thay đổi mã server/client**: chỉ thêm `tests/test_security.c` + target `make test-security[-asan]`. Vì mã sản phẩm không đổi từ lúc chạy Phase 6, **tái sử dụng** bằng chứng Phase 6 (test-multiplayer/game/combat/lobby/network, ASan/TSan, test-hires, stress gameplay 9/45/99 client — không đo lại vì không có dấu hiệu nghẽn).
+- **Bảo mật (mới, 62 check, 0 lỗi, cũng sạch với server ASan+UBSan):** magic/version/type sai và length 2 GiB → server đóng kết nối, không cấp phát; lệnh lobby/game khi chưa đăng nhập → lỗi hoặc đóng, không tác dụng; SQL injection (`' OR '1'='1`, `; DROP TABLE`) ở tên/mật khẩu/tên phòng: bảng còn nguyên, đăng nhập giả không thành công (tất cả truy vấn dùng prepared statement; `sqlite3_exec` chỉ chạy schema cố định); tên có ESC/xuống dòng/tab/bidi/rỗng bị từ chối, tên phòng có ESC/xuống dòng bị từ chối; chat ANSI/điều khiển bị từ chối (Phase 6); fuzz ~5000 frame ngẫu nhiên đủ 51 loại message ở 3 trạng thái (chưa đăng nhập / lobby / trong trận): server và Match Worker không crash, không zombie, trận của người khác chạy tới hết, SIGTERM thoát 0; phân quyền: mua/xây/phá/tấn công ngoài lâu đài, tham số ngoài miền, nhảy ra ngoài bản đồ, trả lời không có phiên, lệnh lobby trong trận → bị từ chối.
+- **E2E gameplay:** `test_full_loop` (đăng nhập, phòng, đội, di chuyển, quiz, khai thác, Shop, kho, phòng thủ, tấn công, chiếm, vàng, xếp hạng) + `test-multiplayer` (chat, 9 người) + UI smoke `ui_combat_smoke.sh` (2 client) và `ui_multiplayer_smoke.sh` (3 client) đều PASS (chạy lại ngày này). Half Block đã kiểm; **Sixel chỉ qua test ảnh (`test-hires`), chưa kiểm tra trên Windows Terminal thật**.
+- **Đối chiếu REQUIREMENTS:** các yêu cầu đã nêu đều có triển khai; luật mở (#1–#12) vẫn dùng chính sách demo đã ghi, **chưa được xác nhận**. Đồng "bằng" gỗ trong xếp hạng và reconnect vẫn mở.
+- **Lỗi phát hiện ở Phase 7:** không có lỗi sản phẩm mới. Hạn chế đã biết: không có TLS (mật khẩu rõ trên mạng); `--register-limit` mặc định 20/IP/phút; số liệu hiệu năng chỉ loopback ≤ 99 client; chưa thử tải dài hạn nhiều giờ.
 
 ## Phase 6 — Multiplayer Synchronization (2026-12-08)
 Thiết kế: [`MULTIPLAYER_DESIGN.md`](MULTIPLAYER_DESIGN.md). Giao thức: type 49–51 (`PROTOCOL.md`).

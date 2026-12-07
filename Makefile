@@ -209,3 +209,16 @@ $(BUILD)/stress_game: tests/stress_game.c tests/net_harness.h src/server/qbank.c
 stress-game: server $(BUILD)/stress_game
 	CQ_SERVER_BIN=$(BUILD)/cq_server $(BUILD)/stress_game $(STRESS_CLIENTS)
 .PHONY: stress-game
+
+# ---- Phase 7: bảo mật (header giả, payload fuzz, injection, phân quyền) trên server thật ----
+$(BUILD)/test_security: tests/test_security.c tests/net_harness.h src/server/qbank.c src/client/client_model.c src/client/netclient.c $(COMMON) $(NETHDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(NETFLAGS) tests/test_security.c src/server/qbank.c src/client/client_model.c src/client/netclient.c $(COMMON) -o $@
+test-security: server $(BUILD)/test_security
+	CQ_SERVER_BIN=$(BUILD)/cq_server $(BUILD)/test_security
+test-security-asan:
+	@mkdir -p $(BUILD)/asan
+	$(CC) $(NETFLAGS) $(SAN_ASAN) $(SERVER_SRC) -o $(BUILD)/asan/cq_server $(DEPLIB)
+	$(CC) $(NETFLAGS) tests/test_security.c src/server/qbank.c src/client/client_model.c src/client/netclient.c $(COMMON) -o $(BUILD)/test_security
+	CQ_SERVER_BIN=$(BUILD)/asan/cq_server $(BUILD)/test_security
+.PHONY: test-security test-security-asan
