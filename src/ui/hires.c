@@ -1,4 +1,5 @@
 #include "conquest/hires.h"
+#include "conquest/game_config.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -71,6 +72,15 @@ static void label(FB *f,int cx,int top,const char *text,const uint8_t *fg,bool f
     for(int i=0;i<n;i++){const uint8_t *g=glyph(text[i]);if(!g)continue;
         for(int r=0;r<7;r++)for(int c=0;c<5;c++)if(g[r]&(0x10>>c))fill(f,x0+pad+i*6*S+c*S,y0+pad+r*S,S,S,fg);}
 }
+/* Phòng thủ: tường chắn trước cổng lâu đài; màu và độ dày theo loại (Fence < Wood Wall < Stone Wall < Legend Wall). */
+static void defense_art(FB *f,int cx,int cy,int sw,int sh,int P,int item){
+    static const Rgb col[4]={{150,112,62},{122,82,44},{150,152,160},{248,201,103}},top[4]={{190,150,90},{160,116,70},{200,202,210},{255,236,170}};
+    if(item<0||item>3)return;
+    int t=P*(2+item*2),x0=cx-sw/2,y0=cy+sh/2-t;
+    fill(f,x0,y0,sw,t,col[item]);fill(f,x0,y0,sw,P,top[item]);
+    if(item==0)for(int x=x0;x<x0+sw;x+=P*4)fill(f,x,y0-P*2,P,P*2,col[0]);                    /* hàng rào: cọc nhô lên */
+    else if(item>=2)for(int x=x0;x<x0+sw;x+=P*6)fill(f,x,y0+P,P,t-P,top[item]);                /* khe ghép đá */
+}
 static void route(Scene *g,int a,int b,bool vertical_first,int rw){
     int x1=g->cx[a],y1=g->cy[a],x2=g->cx[b],y2=g->cy[b],T=g->P;
     #define HBAND(xa,xb,y) cobble(&g->f,(xa<xb?xa:xb)-rw/2,(y)-rw/2,(xa<xb?xb:xa)+rw/2,(y)+rw/2,T)
@@ -127,7 +137,8 @@ void hires_render(uint8_t *rgb,int W,int H,const UIState *st,const GraphicsAsset
     /* Sites. */
     for(int i=0;i<LOCATIONS;i++){bool cs=locations[i].type==LOC_CASTLE;const SpriteImage *s=cs?castle:mine;
         shadow(f,g.cx[i],g.cy[i]+g.sh[i]/2-P,g.sw[i]*52/100,P*3);
-        blit(f,s,g.cx[i],g.cy[i],P,cs?site_team(st,i):3,false);}
+        blit(f,s,g.cx[i],g.cy[i],P,cs?site_team(st,i):3,false);
+        if(cs&&st->real&&st->game)defense_art(f,g.cx[i],g.cy[i],g.sw[i],g.sh[i],P,st->game->castle[i-GM_MINES].item);}
     /* Player: stands on the node, or beside the site while interacting. */
     int px=W*(st->px-2)/60,py=H*(st->py-3)/27;
     for(int i=0;i<LOCATIONS;i++)if(abs(px-g.cx[i])<(g.sw[i]+kw)/2+P*2&&abs(py-g.cy[i])<(g.sh[i]+kh)/2+P*2){

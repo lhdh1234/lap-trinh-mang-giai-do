@@ -142,3 +142,25 @@ Cùng header/framing v1, không có giao thức thứ hai. Bố cục byte chín
 **Không tin client:** `user_id`, đội, tài nguyên, quyền và vị trí hiện tại **không có** trong bất kỳ request nào; server dùng danh tính của kết nối.
 
 **Luồng:** `MATCH_STARTED` → `MATCH_BOOTSTRAP` → `GAME_SNAPSHOT` → (`MOVE_REQUEST`→`MOVE_RESULT` + `PLAYER_MOVED`) … `INTERACT_REQUEST`→`QUIZ_DATA`→`QUIZ_ANSWER`→`QUIZ_RESULT` (+`MINING_RIGHT_UPDATED`) … `RESOURCE_UPDATED` mỗi tick … `MATCH_TIME_SYNC` … `MATCH_FINISHED`.
+
+# Phase 5: thông điệp Castle & Combat (đã cài đặt)
+
+Cùng framing v1, không có giao thức thứ hai. Bố cục byte: chú thích đầu `game_proto.h`; kích thước: `cq_payload_valid`. Chi tiết luật: `COMBAT_DESIGN.md`. Danh tính/đội luôn lấy từ kết nối, **không có trong payload**. Mọi request game (type 28, 31, 33, 40, 43, 45, 46) phải có `request_id` tăng nghiêm ngặt trên kết nối; trùng/thấp hơn → `DUPLICATE` (không xử lý).
+
+| Type | Tên | Hướng | Payload | Ghi chú |
+| --- | --- | --- | --- | --- |
+| 39 | `ITEM_CATALOG` | S→C | u8 n, n×{u8 id, u8 kind (0 công trình, 1 vũ khí), u32 power, 3×u32 cost (gỗ, đá, sắt), str name} | một lần sau snapshot; nguồn giá/ATK/DEF cho client |
+| 40 | `SHOP_BUY_REQUEST` | C→S | u8 item, u16 qty (1..99) | `SHOP_BUY_RESULT` hoặc `ERROR` |
+| 41 | `SHOP_BUY_RESULT` | S→C | u8 item, u16 qty, u32 new_count | trả lời riêng; tài nguyên mới đi qua `RESOURCE_UPDATED`, kho qua `INVENTORY_STATE` |
+| 42 | `INVENTORY_STATE` | S→C | u8 n, n×u32 count | **chỉ gửi cho đội sở hữu kho** (khi bắt đầu và mỗi lần đổi) |
+| 43 | `DEFENSE_BUILD_REQUEST` | C→S | u8 item (0..3) | `DEFENSE_BUILD_RESULT` hoặc `ERROR` |
+| 44 | `DEFENSE_BUILD_RESULT` | S→C | u8 castle, u8 item (0xFF = đã phá bỏ), u32 def | trả lời cho cả xây và phá bỏ |
+| 45 | `DEFENSE_REMOVE_REQUEST` | C→S | rỗng | phá bỏ công trình của đội mình; không hoàn lại |
+| 46 | `ATTACK_REQUEST` | C→S | u8 weapon (4..6) | `ATTACK_RESULT` hoặc `ERROR` |
+| 47 | `ATTACK_RESULT` | S→C | u8 castle, u8 weapon, u8 destroyed, u32 atk, u32 def_before | |
+| 48 | `CASTLE_STATE_UPDATED` | S→C | u32 version, u8 castle, u8 owner (0 trung lập, 1..3), u8 item (0xFF không), u32 def, u32 castle_version, u8 reason (0 xây, 1 phá bỏ, 2 bị phá, 3 bị chiếm) | broadcast, chỉ khi đổi |
+
+
+**Quiz lâu đài** dùng lại `INTERACT_REQUEST`/`QUIZ_DATA`/`QUIZ_ANSWER`/`QUIZ_RESULT`: khi đứng ở lâu đài, `INTERACT_REQUEST` mở câu khó; `QUIZ_DATA.mine = 6..8` (C1..C3), `res = 0`; `QUIZ_RESULT.status = 3` nghĩa là đã chiếm lâu đài. **Vàng** dùng `RESOURCE_UPDATED` (chỉ số 3). **MATCH_RESULT = `MATCH_FINISHED`**, mỗi dòng nay là `u8 team, u8 castles, 4×u32 tài nguyên`. `GAME_SNAPSHOT` thêm 3×{u8 owner, u8 item, u32 def, u32 castle_version} ở cuối.
+
+**Mã lỗi mới (37–46), lỗi lệnh có `request_id`, không đóng kết nối:** `NO_CASTLE` (không đứng ở lâu đài), `OWN_CASTLE`, `DEFENDED` (còn phòng thủ nên không quiz chiếm), `NO_DEFENSE`, `NO_ITEM` (kho thiếu), `FUNDS` (quỹ thiếu), `HAS_DEFENSE`, `NOT_OWNER`, `INV_FULL`, `DUPLICATE`. Id/số lượng sai → `INVALID_INPUT`; phiên quiz lâu đài hết hiệu lực (state đổi) → `NO_QUIZ`.

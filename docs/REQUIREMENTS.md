@@ -79,3 +79,22 @@ Chỉ để demo Game Engine chạy được; tập trung ở `include/conquest/
 | Tài nguyên ban đầu | Cả ba đội bắt đầu từ 0 mọi loại (UI mock từng hiện số khác, chỉ là dữ liệu mẫu). | Có quà khởi đầu không |
 
 Các điểm 3, 4, 5, 6 (ngoài phần Phase 3), 7, 11 không đổi so với trên và **chưa được dùng** trong Phase 4 (thuộc Phase 5/6).
+
+## Quyết định tạm thời Phase 5 (chưa được xác nhận — không đóng điểm mở)
+
+Chỉ để demo Castle & Combat chạy được; tập trung ở `game_config.h` (thông số) và `src/server/game.c` (mỗi quy tắc một hàm). Thiết kế: `COMBAT_DESIGN.md`.
+
+**Luật đã xác nhận được triển khai đúng như đặc tả:** bảng giá/DEF/ATK của 7 vật phẩm (`items.c`); +5 vàng mỗi lâu đài mỗi chu kỳ 30 s; vũ khí dùng một lần; phá được phòng thủ khi ATK >= DEF; chiếm lâu đài bằng câu đố khó và câu hỏi đổi sau khi chiếm.
+
+| Điểm | Chính sách demo | Còn mở |
+| --- | --- | --- |
+| Sở hữu kho | Kho **dùng chung cả đội**; chỉ đội đó nhận `INVENTORY_STATE`; tối đa 9999/loại; mua 1–99/lần | kho theo người hay theo đội |
+| Nơi mua | Chỉ khi đứng ở một lâu đài (bất kỳ) | có cần ở lâu đài của mình không |
+| Phòng thủ | Một công trình/lâu đài, chỉ đội chủ xây tại lâu đài từ kho; không ghi đè/cộng dồn/nâng cấp; chủ được **phá bỏ** (không hoàn lại); không HP/sửa chữa | phá bỏ/thay thế có hoàn lại không |
+| Tấn công | Phải đứng ở lâu đài đối phương đang có phòng thủ; ATK < DEF **vẫn tiêu thụ** vũ khí và không giảm DEF; yêu cầu không hợp lệ không tiêu thụ | ATK < DEF có tiêu thụ không; có giảm một phần không |
+| Chiếm | Chỉ khi DEF = 0; phá tường không tự chiếm; chủ cũ giữ lâu đài và vàng tới khi bị chiếm; sai đáp án cũng thay câu; không giới hạn lượt | có chiếm thẳng khi phá không; cooldown/giới hạn thử |
+| Vàng | Không hồi tố; tick muộn trả bù; vàng chưa dùng để mua | công dụng của vàng ngoài xếp hạng |
+| Xếp hạng (#1) | vàng → sắt → đá → gỗ; hòa hoàn toàn: đội số nhỏ hơn; không điểm tổng | **vẫn mở**: "đồng" so với gỗ, tiêu chí hòa |
+| Chống lặp | `request_id` lệnh game phải tăng nghiêm ngặt trên một kết nối | — |
+
+Điểm 3, 4, 5, 11 (chat, reconnect, v.v.) vẫn chưa dùng; thuộc Phase 6.

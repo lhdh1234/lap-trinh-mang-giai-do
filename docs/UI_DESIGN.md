@@ -66,3 +66,11 @@ WASD hoặc phím mũi tên di chuyển; `Q` mở Quiz khi đang ở mỏ; `F` m
 - **Chưa triển khai (không đổi state, popup ghi rõ):** Shop (`F` chỉ mở ở lâu đài), Inventory (`B`: chỉ hiện tài nguyên đội thật, "Vật phẩm: chưa triển khai"), Chat (`Enter`), chiếm lâu đài/vàng/phòng thủ/combat (panel lâu đài ghi "chưa triển khai (Phase 5)").
 - **Không chặn:** mỗi lần chỉ một `MOVE_REQUEST` và một yêu cầu quiz chờ phản hồi (hạn chót 3 s / 5 s); bước bị server từ chối (tường, cooldown) im lặng, các lỗi khác hiện ở Match Log bằng tiếng Việt.
 - **Đồ họa:** sprite/layout/phím giữ nguyên Phase 1; Sixel và Half Block cùng đọc `UIGame` (`hires.c` và `renderer.c`); khóa "ảnh Sixel đã gửi" gồm `gen` (băm vị trí/đội/kết nối + trạng thái cửa sổ). Đường Sixel chưa được thử trên Windows Terminal thật trong Phase 4 (xem `STATUS.md`).
+
+## Phase 5: Castle & Combat trên client thật
+
+- **Bản đồ:** cờ/mái lâu đài theo chủ (đỏ/xanh/tím, trung lập xám); tường phòng thủ vẽ trước cổng, màu và độ dày theo loại (Fence < Wood < Stone < Legend), cả Sixel (`hires.c`) và Half Block (`renderer.c`); nhãn `C1 Đội 2 DEF 1000`; vị trí người chơi do server báo. Khóa Sixel `gen` băm chủ/phòng thủ nên ảnh không cũ.
+- **Panel lâu đài** (khi đứng ở C1–C3): chủ, DEF + loại, vàng/chu kỳ, và *chỉ* các hành động hợp lệ: `[F]` Shop, `[B]` Kho, `[E]` xây (đội chủ chưa có phòng thủ), `[X]` phá bỏ (đội chủ có phòng thủ), `[T]` tấn công (lâu đài địch có phòng thủ), `[Q]` quiz chiếm (không còn phòng thủ).
+- **Shop** (`F`, chỉ ở lâu đài): 7 vật phẩm với tên/loại/giá/DEF-ATK/số lượng đang có/đủ-thiếu theo tài nguyên đội; `1–7` mua, `+` đổi 1/5/10. Tất cả từ `ITEM_CATALOG` của server; không trừ tiền cục bộ (số liệu cập nhật khi server phản hồi).
+- **Kho** (`B`): số lượng thật của đội; `1–7` chọn, `Enter` dùng theo ngữ cảnh (công trình → xây, vũ khí → tấn công). **Quiz lâu đài** dùng lại cửa sổ quiz (câu khó, UTF-8). **Match Log:** thông báo kết quả/lỗi bằng tiếng Việt; dòng sản lượng mỗi tick không đè thông báo; lịch sử 8 dòng trong client model.
+- **Kết quả trận:** cửa sổ "KẾT QUẢ TRẬN ĐẤU" với hạng, số lâu đài, vàng/sắt/đá/gỗ; `Esc` rời trận.

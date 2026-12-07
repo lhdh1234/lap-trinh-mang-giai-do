@@ -441,7 +441,7 @@ static void test_protocol_codecs(void) {
     fin.version = 8; fin.ticks = 480; fin.n = 3;
     for (int i = 0; i < 3; i++) { fin.r[i].team = (uint8_t)(2 - i); fin.r[i].res[0] = (uint32_t)(i * 10); }
     n = gp_pack_finished(buf, sizeof(buf), &fin);
-    CHECK(n == 9 + 3 * 17 && gp_unpack_finished(buf, n, &fin2) && fin2.n == 3 && fin2.r[0].team == 2 && fin2.r[2].res[0] == 20);
+    CHECK(n == 9 + 3 * 18 && gp_unpack_finished(buf, n, &fin2) && fin2.n == 3 && fin2.r[0].team == 2 && fin2.r[2].res[0] == 20);
     CHECK(!cq_payload_valid(CQ_MOVE_REQUEST, buf, 3) && !cq_payload_valid(CQ_QUIZ_ANSWER, buf, 4));
 }
 

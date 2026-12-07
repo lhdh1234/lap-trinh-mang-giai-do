@@ -15,15 +15,37 @@ int cl_fd(const Client *c) { return nc_fd(&c->nc); }
 short cl_events(const Client *c) { return nc_events(&c->nc); }
 
 static void logf_(Client *c, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void logv_(Client *c, bool tick, const char *fmt, va_list ap) {
+    if (c->nlog == 8) {                                         /* lịch sử có giới hạn: bỏ dòng cũ nhất */
+        memmove(c->log[0], c->log[1], sizeof(c->log[0]) * 7);
+        memmove(c->log_tick, c->log_tick + 1, 7);
+        c->nlog = 7;
+    }
+    vsnprintf(c->log[c->nlog], sizeof(c->log[0]), fmt, ap);
+    c->log_tick[c->nlog++] = tick;
+    c->log_n++;
+    if (!tick) c->event_log_n++;
+}
 static void logf_(Client *c, const char *fmt, ...) {
-    if (c->nlog == 8) { memmove(c->log[0], c->log[1], sizeof(c->log[0]) * 7); c->nlog = 7; }
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(c->log[c->nlog++], sizeof(c->log[0]), fmt, ap);
+    logv_(c, false, fmt, ap);
     va_end(ap);
-    c->log_n++;
+}
+/* Dòng sản lượng mỗi chu kỳ: vào lịch sử nhưng không phải "sự kiện" (UI không để nó đè thông báo lỗi/kết quả). */
+static void logtick_(Client *c, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void logtick_(Client *c, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    logv_(c, true, fmt, ap);
+    va_end(ap);
 }
 static const char *res_vi(int r) { return r == 0 ? "gỗ" : r == 1 ? "đá" : r == 2 ? "sắt" : "vàng"; }
+
+const char *cl_item_name(const Client *c, int item) {
+    if (c->have_catalog) for (int i = 0; i < c->catalog.n; i++) if (c->catalog.it[i].id == item) return c->catalog.it[i].name;
+    return "?";
+}
 
 static GpPlayer *find_player(Client *c, uint32_t uid) {
     for (int i = 0; i < c->snap.n; i++) if (c->snap.p[i].user_id == uid) return &c->snap.p[i];
@@ -75,12 +97,12 @@ static void apply_game(Client *c, const NcEvent *e) {
         GpResources r;
         if (!c->have_snapshot || !gp_unpack_resources(e->payload, e->plen, &r)) break;
         for (int t = 0; t < LB_TEAMS; t++) {
-            char d[64] = "";
-            for (int k = 0; k < 3; k++) {
+            char d[96] = "";
+            for (int k = 0; k < 4; k++) {
                 uint32_t was = c->snap.res[t][k], now_v = r.res[t][k];
                 if (now_v > was) { size_t l = strlen(d); snprintf(d + l, sizeof(d) - l, " +%u %s", now_v - was, res_vi(k)); }
             }
-            if (d[0]) logf_(c, "Đội %d:%s", t + 1, d);
+            if (d[0]) logtick_(c, "Đội %d:%s", t + 1, d);
             for (int k = 0; k < 4; k++) c->snap.res[t][k] = r.res[t][k];
         }
         c->snap.version = r.version; c->snap.ticks = r.tick_no;
@@ -102,6 +124,46 @@ static void apply_game(Client *c, const NcEvent *e) {
             logf_(c, "Trận đấu kết thúc");
         }
         break;
+    case CQ_ITEM_CATALOG:
+        if (gp_unpack_catalog(e->payload, e->plen, &c->catalog)) { c->have_catalog = true; c->catalog_n++; }
+        break;
+    case CQ_INVENTORY_STATE:
+        if (gp_unpack_inventory(e->payload, e->plen, &c->inventory)) { c->have_inventory = true; c->inventory_n++; }
+        break;
+    case CQ_SHOP_BUY_RESULT:
+        if (gp_unpack_buy_result(e->payload, e->plen, &c->buy_result)) {
+            c->buy_n++;
+            logf_(c, "Đã mua %u x %s", (unsigned)c->buy_result.qty, cl_item_name(c, c->buy_result.item));
+        }
+        break;
+    case CQ_DEFENSE_BUILD_RESULT:
+        if (gp_unpack_build_result(e->payload, e->plen, &c->build_result)) {
+            c->build_n++;
+            if (c->build_result.item == GP_NO_ITEM) logf_(c, "Đã phá bỏ phòng thủ tại C%d", c->build_result.castle + 1);
+            else logf_(c, "Đã xây %s tại C%d (DEF %u)", cl_item_name(c, c->build_result.item), c->build_result.castle + 1, c->build_result.def);
+        }
+        break;
+    case CQ_ATTACK_RESULT:
+        if (gp_unpack_attack_result(e->payload, e->plen, &c->attack_result)) {
+            const GpAttackResult *a = &c->attack_result;
+            c->attack_n++;
+            if (a->destroyed) logf_(c, "%s (ATK %u) phá phòng thủ C%d (DEF %u)", cl_item_name(c, a->weapon), a->atk, a->castle + 1, a->def_before);
+            else logf_(c, "%s (ATK %u) không phá nổi C%d (DEF %u)", cl_item_name(c, a->weapon), a->atk, a->castle + 1, a->def_before);
+        }
+        break;
+    case CQ_CASTLE_STATE_UPDATED: {
+        GpCastleUpdate u;
+        if (!c->have_snapshot || !gp_unpack_castle_update(e->payload, e->plen, &u) || u.castle >= GM_CASTLES || u.owner > LB_TEAMS) break;
+        c->snap.castle[u.castle] = (GpCastle){ u.owner, u.item, u.def, u.cversion };
+        c->snap.version = u.version;
+        c->castle_update = u;
+        c->castle_n++;
+        if (u.reason == GP_CASTLE_CAPTURED) logf_(c, "Đội %d chiếm C%d", u.owner, u.castle + 1);
+        else if (u.reason == GP_CASTLE_BUILT) logf_(c, "Đội %d xây %s tại C%d", u.owner, cl_item_name(c, u.item), u.castle + 1);
+        else if (u.reason == GP_CASTLE_DESTROYED) logf_(c, "Phòng thủ C%d bị phá", u.castle + 1);
+        else logf_(c, "Đội %d phá bỏ phòng thủ C%d", u.owner, u.castle + 1);
+        break;
+    }
     case CQ_MOVE_RESULT: break;
     default: break;
     }
@@ -164,6 +226,8 @@ static void apply(Client *c, const NcEvent *e) {
         return;
     case CQ_GAME_SNAPSHOT: case CQ_PLAYER_MOVED: case CQ_QUIZ_DATA: case CQ_QUIZ_RESULT: case CQ_MINING_RIGHT_UPDATED:
     case CQ_RESOURCE_UPDATED: case CQ_MATCH_TIME_SYNC: case CQ_MATCH_FINISHED: case CQ_MOVE_RESULT:
+    case CQ_ITEM_CATALOG: case CQ_SHOP_BUY_RESULT: case CQ_INVENTORY_STATE: case CQ_DEFENSE_BUILD_RESULT: case CQ_ATTACK_RESULT:
+    case CQ_CASTLE_STATE_UPDATED:
         apply_game(c, e);
         break;
     case CQ_DISCONNECT: {
@@ -258,6 +322,14 @@ uint32_t cl_interact(Client *c, int res) {
     uint8_t b = (uint8_t)res;
     return send_type(c, CQ_INTERACT_REQUEST, &b, 1);
 }
+uint32_t cl_buy(Client *c, int item, int qty) {
+    uint8_t b[8];
+    size_t n = gp_pack_buy_request(b, sizeof(b), item, qty);
+    return n ? send_type(c, CQ_SHOP_BUY_REQUEST, b, n) : 0;
+}
+uint32_t cl_build(Client *c, int item) { uint8_t b = (uint8_t)item; return send_type(c, CQ_DEFENSE_BUILD_REQUEST, &b, 1); }
+uint32_t cl_remove_defense(Client *c) { return send_type(c, CQ_DEFENSE_REMOVE_REQUEST, NULL, 0); }
+uint32_t cl_attack(Client *c, int weapon) { uint8_t b = (uint8_t)weapon; return send_type(c, CQ_ATTACK_REQUEST, &b, 1); }
 uint32_t cl_answer(Client *c, int choice) {
     if (!c->have_quiz) return 0;
     uint8_t b[8];

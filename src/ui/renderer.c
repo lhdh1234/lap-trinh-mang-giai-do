@@ -3,6 +3,7 @@
 #include "conquest/sixel.h"
 #include "conquest/hires.h"
 #include "conquest/game_config.h"
+#include "conquest/game_map.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -21,7 +22,12 @@ static int raw_x(int value,int width){return (value-2)*(width-2)/60;}
 static int raw_y(int value,int height){return (value-3)*(height-2)/27;}
 static int owner_color(const char *owner){if(!owner||!*owner||strstr(owner,"None"))return C_CASTLE_NEUTRAL;if(strstr(owner,"Blue"))return C_CASTLE_BLUE;if(strstr(owner,"Purple"))return C_CASTLE_PURPLE;if(strstr(owner,"Red"))return C_CASTLE_RED;return C_CASTLE_NEUTRAL;}
 int owner_team(const char *owner){if(!owner||!*owner||strstr(owner,"None"))return 3;if(strstr(owner,"Blue"))return 1;if(strstr(owner,"Purple"))return 2;return 0;}
-int site_team(const UIState *s,int i){return (s->real||locations[i].type!=LOC_CASTLE)?3:owner_team(locations[i].owner);}
+int site_team(const UIState *s,int i){if(locations[i].type!=LOC_CASTLE)return 3;if(s->real){if(!s->game)return 3;int o=s->game->castle[i-GM_MINES].owner;return o<0||o>2?3:o;}return owner_team(locations[i].owner);}
+/* Phòng thủ vẽ như bức tường chắn trước cổng lâu đài: màu và độ dày theo loại (Fence < Wood < Stone < Legend). */
+static void draw_defense_art(PixelCanvas *c,int cx,int cy,int w,int h,int item){
+    static const int col[4]={PIX_DIRT_DARK,PIX_DIRT,PIX_STONE,PIX_GOLD};static const int th[4]={1,2,3,4};
+    if(item<0||item>3)return;
+    int t=th[item];pixel_canvas_rect(c,cx-w/2,cy+h/2-t,w,t,col[item]);pixel_canvas_rect(c,cx-w/2,cy+h/2-t,w,1,PIX_OUTLINE);}
 static void road(PixelCanvas *c,int x1,int y1,int x2,int y2){if(y1==y2){int step=x2>=x1?1:-1,n=0;for(int x=x1;step>0?x<=x2:x>=x2;x+=step)if((n++%4)<2){pixel_canvas_rect(c,x,y1-1,1,3,PIX_DIRT_DARK);pixel_canvas_pixel(c,x,y1,PIX_DIRT_LIGHT);}}else if(x1==x2){int step=y2>=y1?1:-1,n=0;for(int y=y1;step>0?y<=y2:y>=y2;y+=step)if((n++%5)<3){pixel_canvas_rect(c,x1,y,1,3,PIX_DIRT_DARK);pixel_canvas_pixel(c,x1,y+1,PIX_DIRT_LIGHT);}}}
 static void connect_nodes(PixelCanvas *c,int x1,int y1,int x2,int y2,bool vertical_first){if(vertical_first){road(c,x1,y1,x1,y2);road(c,x1,y2,x2,y2);}else{road(c,x1,y1,x2,y1);road(c,x2,y1,x2,y2);}}
 typedef struct { PixelCanvas *c; int iw, ih; int cx[LOCATIONS], cy[LOCATIONS], sw[LOCATIONS], sh[LOCATIONS]; } Scene;
@@ -80,6 +86,7 @@ static void board(int y,int x,int h,int w,const UIState*s,const GraphicsAssets*a
     int label_y[LOCATIONS];
     for(int i=0;i<LOCATIONS;i++){
         bool cs=locations[i].type==LOC_CASTLE;put(&g,cs?castle:mine,cx[i],cy[i],cs?site_team(s,i):3,false);
+        if(cs&&s->real&&s->game)draw_defense_art(&c,cx[i],cy[i],site_w[i],site_h[i],s->game->castle[i-GM_MINES].item);
         label_y[i]=oy+(cy[i]+site_h[i]/2)/2+1;if(label_y[i]>=oy+ih)label_y[i]=oy+(cy[i]-site_h[i]/2)/2-1;if(label_y[i]<oy)label_y[i]=oy;
     }
     int px=sx(&g,s->px),py=sy(&g,s->py)+1;
@@ -95,7 +102,10 @@ static void board(int y,int x,int h,int w,const UIState*s,const GraphicsAssets*a
         put(&g,kn,qx,qy,s->game->p[k].team,false);}
     put(&g,kn,px,py,s->game?s->game->my_team:0,false);
     graphics_draw_canvas(&c,ox,oy);int focused=current_location(s);
-    for(int i=0;i<LOCATIONS;i++)draw_site_label(label_y[i],cx[i]+ox,ox,iw,locations[i].name,i==focused?C_GOLD:(locations[i].type==LOC_CASTLE?(s->real?C_CASTLE_NEUTRAL:owner_color(locations[i].owner)):C_GOLD),i==focused);
+    for(int i=0;i<LOCATIONS;i++){char lb[64];const char*txt=locations[i].name;int col=locations[i].type==LOC_CASTLE?(s->real?C_CASTLE_NEUTRAL:owner_color(locations[i].owner)):C_GOLD;
+        if(s->real&&s->game&&locations[i].type==LOC_CASTLE){const UICastle*cc=&s->game->castle[i-GM_MINES];int st=site_team(s,i);col=st==0?C_CASTLE_RED:st==1?C_CASTLE_BLUE:st==2?C_CASTLE_PURPLE:C_CASTLE_NEUTRAL;
+            if(cc->owner<0)snprintf(lb,sizeof(lb),"%s trung lập",locations[i].name);else if(cc->def>0)snprintf(lb,sizeof(lb),"%s Đội %d DEF %u",locations[i].name,cc->owner+1,cc->def);else snprintf(lb,sizeof(lb),"%s Đội %d DEF 0",locations[i].name,cc->owner+1);txt=lb;}
+        draw_site_label(label_y[i],cx[i]+ox,ox,iw,txt,i==focused?C_GOLD:col,i==focused);}
     pixel_canvas_destroy(&c);
 }
 static void leaderboard(int y,int x,int h,int w,const UIState*s){draw_box(y,x,h,w,C_CYAN," LEADERBOARD ");if(h<6)return;
@@ -104,13 +114,29 @@ static void leaderboard(int y,int x,int h,int w,const UIState*s){draw_box(y,x,h,
         if(s->game){rows[i].gold=(int)s->game->res[tid[i]][3];rows[i].iron=(int)s->game->res[tid[i]][2];rows[i].stone=(int)s->game->res[tid[i]][1];rows[i].wood=(int)s->game->res[tid[i]][0];}}
     bool narrow=w<42;draw_text(y+1,x+2,narrow?"# TEAM  G   I   S   W":"#  TEAM          GOLD IRON STONE WOOD",C_GOLD);
     for(int i=0;i<3&&y+2+i<y+h-1;i++){char b[96];int col=tid[i]==0?C_RED:tid[i]==1?C_BLUE:C_PURPLE;
-        if(narrow)snprintf(b,sizeof(b),"%d %-5s %3d %3d %3d %3d",i+1,rows[i].name+5,rows[i].gold,rows[i].iron,rows[i].stone,rows[i].wood);
-        else snprintf(b,sizeof(b),"%d  %-12s %4d %4d %5d %4d",i+1,rows[i].name,rows[i].gold,rows[i].iron,rows[i].stone,rows[i].wood);
+        char nm[24];int nc=0;if(s->game)for(int k=0;k<3;k++)if(s->game->castle[k].owner==tid[i])nc++;
+        if(narrow){snprintf(nm,sizeof(nm),"%s C%d",rows[i].name+5,nc);snprintf(b,sizeof(b),"%d %-6s %3d %3d %3d %3d",i+1,nm,rows[i].gold,rows[i].iron,rows[i].stone,rows[i].wood);}
+        else{snprintf(nm,sizeof(nm),"%s C%d",rows[i].name,nc);snprintf(b,sizeof(b),"%d  %-12s %4d %4d %5d %4d",i+1,nm,rows[i].gold,rows[i].iron,rows[i].stone,rows[i].wood);}
         attron(COLOR_PAIR(col));mvaddnstr(y+2+i,x+2,b,w-4);attroff(COLOR_PAIR(col));}}
+static void line_trunc(int y,int x,int w,const char*t,int color);
 static void game_site_panel(int top,int x,int h,int w,int li,const UIState*s){const UIGame*g=s->game;const Location*l=&locations[li];
     static const char*nm[3]={"Gỗ  ","Đá  ","Sắt "};static const int yl[3]={GE_YIELD_WOOD,GE_YIELD_STONE,GE_YIELD_IRON};
     int last=top+h-9;(void)w;
-    if(l->type==LOC_CASTLE){mvprintw(top+1,x+2,"%s  Lâu đài trung lập",l->name);if(top+2<=last)mvprintw(top+2,x+2,"Chiếm lâu đài, vàng, phòng thủ:");if(top+3<=last)attron(COLOR_PAIR(C_MUTED)),mvprintw(top+3,x+2,"chưa triển khai (Phase 5)"),attroff(COLOR_PAIR(C_MUTED));return;}
+    if(l->type==LOC_CASTLE){const UICastle*cc=&g->castle[li-GM_MINES];int mt=g->my_team;bool mine_=cc->owner==mt,neutral=cc->owner<0;
+        char b[128];
+        if(neutral)snprintf(b,sizeof(b),"%s  Trung lập (chưa có chủ)",l->name);else snprintf(b,sizeof(b),"%s  Chủ: Đội %d%s",l->name,cc->owner+1,mine_?" (đội bạn)":"");
+        line_trunc(top+1,x+2,w-4,b,mine_?C_GREEN:C_WHITE);
+        if(cc->item>=0&&cc->item<g->ncat)snprintf(b,sizeof(b),"DEF %u  %s",cc->def,g->cat[cc->item].name);else snprintf(b,sizeof(b),"DEF 0  (không phòng thủ)");
+        if(top+2<=last)line_trunc(top+2,x+2,w-4,b,C_WHITE);
+        if(top+3<=last){snprintf(b,sizeof(b),neutral?"Vàng: chưa có (cần chiếm)":"Vàng: +%d/%ds cho đội chủ",(int)GE_YIELD_GOLD,(int)(GE_TICK_MS/1000));line_trunc(top+3,x+2,w-4,b,C_MUTED);}
+        /* chỉ liệt kê hành động hợp lệ ở trạng thái hiện tại (server vẫn kiểm tra lại) */
+        int r=top+4;
+        if(mine_){if(r<=last&&cc->item<0)line_trunc(r++,x+2,w-4,"[F] Shop  [B] Kho  [E] Xây phòng thủ",C_GOLD);
+                  else if(r<=last)line_trunc(r++,x+2,w-4,"[X] Phá bỏ phòng thủ  [F] Shop  [B] Kho",C_GOLD);}
+        else{if(cc->def>0){if(r<=last)line_trunc(r++,x+2,w-4,"[T] Tấn công (vũ khí chọn trong Kho)",C_GOLD);if(r<=last)line_trunc(r++,x+2,w-4,"Còn phòng thủ: chưa thể chiếm",C_MUTED);}
+              else if(r<=last)line_trunc(r++,x+2,w-4,"[Q] Câu đố chiếm lâu đài",C_GOLD);}
+        if(r<=last&&!mine_)line_trunc(r++,x+2,w-4,"[F] Shop  [B] Kho",C_MUTED);
+        return;}
     mvprintw(top+1,x+2,"%s  Mỏ tài nguyên",l->name);
     for(int r=0;r<3&&top+2+r<=last;r++){bool has=(g->rights[g->my_team]>>(li*GE_MINE_RES+r))&1u;
         attron(COLOR_PAIR(has?C_GREEN:C_WHITE));mvprintw(top+2+r,x+2,"[%d] %s +%-2d/%ds  %s",r+1,nm[r],yl[r],(int)(GE_TICK_MS/1000),has?"đã có quyền":"chưa có quyền");attroff(COLOR_PAIR(has?C_GREEN:C_WHITE));}
@@ -145,19 +171,56 @@ static void popup_quiz(const UIState*s,int rows,int cols){const UIGame*g=s->game
         for(int r=0;r<3;r++){bool has=li>=0&&((g->rights[g->my_team]>>(li*GE_MINE_RES+r))&1u);char b[160];
             snprintf(b,sizeof(b),"[%d] %s  câu %s  +%-2d/%ds  %s",r+1,nm[r],lv[r],yl[r],(int)(GE_TICK_MS/1000),has?"đã có quyền":"chưa có quyền");line_trunc(y+3+r,x+2,iw,b,has?C_GREEN:C_WHITE);}
         draw_text(y+7,x+2,"Trả lời đúng để đội được khai thác. Sai thì thử lại.",C_MUTED);draw_text(y+8,x+2,"[1-3] Chọn   [Esc] Đóng",C_MUTED);return;}
-    draw_box(y,x,h,w,C_GOLD," CÂU ĐỐ KHAI THÁC ");char hd[96];snprintf(hd,sizeof(hd),"%s · %s",g->quiz_mine>=0&&g->quiz_mine<GM_MINES?locations[g->quiz_mine].name:"?",nm[g->quiz_res%3]);draw_text(y+1,x+2,hd,C_CYAN);
+    bool cq=g->quiz_mine>=GM_MINES&&g->quiz_mine<LOCATIONS;draw_box(y,x,h,w,C_GOLD,cq?" CÂU ĐỐ CHIẾM LÂU ĐÀI ":" CÂU ĐỐ KHAI THÁC ");char hd[96];
+    if(cq)snprintf(hd,sizeof(hd),"%s · câu khó · trả lời đúng để chiếm",locations[g->quiz_mine].name);else snprintf(hd,sizeof(hd),"%s · %s",g->quiz_mine>=0&&g->quiz_mine<GM_MINES?locations[g->quiz_mine].name:"?",nm[g->quiz_res%3]);draw_text(y+1,x+2,hd,C_CYAN);
     wrap_text(y+3,x+2,iw,4,g->qtext,C_WHITE);
     for(int i=0;i<4;i++){char b[160];snprintf(b,sizeof(b),"%c) %s",'A'+i,g->qopt[i]);line_trunc(y+8+i,x+2,iw,b,C_GOLD);}
     draw_text(y+13,x+2,"[A-D] hoặc [1-4] Trả lời   [Esc] Đóng",C_MUTED);}
-static void popup(const UIState*s,int rows,int cols){if(s->game&&s->quiz_open){popup_quiz(s,rows,cols);return;}
+static bool can_afford(const UIGame*g,int i,unsigned qty){const UIItem*it=&g->cat[i];int t=g->my_team;
+    return (unsigned long long)it->cost[0]*qty<=g->res[t][0]&&(unsigned long long)it->cost[1]*qty<=g->res[t][1]&&(unsigned long long)it->cost[2]*qty<=g->res[t][2];}
+/* Shop: giá/chỉ số/kho đều do server gửi (ITEM_CATALOG, INVENTORY_STATE); UI chỉ hiển thị, không trừ tiền. */
+static void popup_shop(const UIState*s,int rows,int cols){const UIGame*g=s->game;int w=cols>76?72:cols-6,h=15,y=(rows-h)/2,x=(cols-w)/2,iw=w-4,t=g->my_team;
+    popup_rect=(CellRect){y,x,h,w};fill_rect(y,x,h,w);draw_box(y,x,h,w,C_GOLD," CỬA HÀNG LÂU ĐÀI ");
+    char b[200];snprintf(b,sizeof(b),"Đội: Gỗ %u | Đá %u | Sắt %u | Vàng %u",g->res[t][0],g->res[t][1],g->res[t][2],g->res[t][3]);line_trunc(y+1,x+2,iw,b,C_WHITE);
+    snprintf(b,sizeof(b),"Số lượng mỗi lần mua: %d   (giá tính theo số lượng)",g->qty);line_trunc(y+2,x+2,iw,b,C_MUTED);
+    line_trunc(y+3,x+2,iw,"     Vật phẩm      Chỉ số    Gỗ    Đá   Sắt   Kho",C_CYAN);
+    if(g->ncat<UI_ITEMS){line_trunc(y+5,x+2,iw,"Chưa nhận danh mục vật phẩm từ server.",C_RED);}
+    for(int i=0;i<g->ncat&&i<UI_ITEMS;i++){const UIItem*it=&g->cat[i];bool ok=can_afford(g,i,(unsigned)g->qty);
+        snprintf(b,sizeof(b),"[%d] %-12s %s %5u %5u %5u %5u %5u  %s",i+1,it->name,it->kind?"ATK":"DEF",it->power,it->cost[0],it->cost[1],it->cost[2],g->inv[i],ok?"đủ":"thiếu");
+        line_trunc(y+4+i,x+2,iw,b,ok?C_GREEN:C_MUTED);}
+    line_trunc(y+12,x+2,iw,"[1-7] Mua   [+] Đổi số lượng 1/5/10   [Esc] Đóng",C_MUTED);}
+/* Kho: số lượng thật theo đội; chọn một vật phẩm rồi dùng ngay trong ngữ cảnh lâu đài (E xây, T tấn công). */
+static void popup_bag(const UIState*s,int rows,int cols){const UIGame*g=s->game;int w=cols>76?72:cols-6,h=15,y=(rows-h)/2,x=(cols-w)/2,iw=w-4,t=g->my_team;
+    popup_rect=(CellRect){y,x,h,w};fill_rect(y,x,h,w);draw_box(y,x,h,w,C_GOLD," KHO CỦA ĐỘI ");
+    char b[200];snprintf(b,sizeof(b),"Tài nguyên: Vàng %u | Sắt %u | Đá %u | Gỗ %u",g->res[t][3],g->res[t][2],g->res[t][1],g->res[t][0]);line_trunc(y+1,x+2,iw,b,C_WHITE);
+    line_trunc(y+2,x+2,iw,"Kho dùng chung cả đội. Chọn vật phẩm để xây hoặc tấn công.",C_MUTED);
+    for(int i=0;i<g->ncat&&i<UI_ITEMS;i++){const UIItem*it=&g->cat[i];
+        snprintf(b,sizeof(b),"%c[%d] %-12s %s %5u   x%u",g->sel==i?'>':' ',i+1,it->name,it->kind?"ATK":"DEF",it->power,g->inv[i]);
+        line_trunc(y+4+i,x+2,iw,b,g->sel==i?C_GOLD:(g->inv[i]?C_WHITE:C_MUTED));}
+    if(g->sel>=0&&g->sel<g->ncat)snprintf(b,sizeof(b),"Đã chọn: %s. %s",g->cat[g->sel].name,g->cat[g->sel].kind?"[T] tấn công lâu đài đối phương đang có phòng thủ.":"[E] xây tại lâu đài của đội (chưa có phòng thủ).");
+    else snprintf(b,sizeof(b),"Nhấn 1-7 để chọn vật phẩm.");
+    line_trunc(y+12,x+2,iw,b,C_CYAN);line_trunc(y+13,x+2,iw,"[1-7] Chọn   [Enter] Dùng ngay   [B/Esc] Đóng",C_MUTED);}
+/* Kết quả cuối trận: hạng do server tính (vàng > sắt > đá > gỗ), không có điểm tổng. */
+static void popup_result(const UIState*s,int rows,int cols){const UIGame*g=s->game;int w=cols>76?72:cols-6,h=13,y=(rows-h)/2,x=(cols-w)/2,iw=w-4;
+    popup_rect=(CellRect){y,x,h,w};fill_rect(y,x,h,w);draw_box(y,x,h,w,C_GOLD," KẾT QUẢ TRẬN ĐẤU ");
+    line_trunc(y+1,x+2,iw,"Hạng theo: vàng, rồi sắt, đá, gỗ. Hòa hoàn toàn: đội số nhỏ hơn.",C_MUTED);
+    line_trunc(y+3,x+2,iw,"#  Đội           Lâu đài  Vàng   Sắt    Đá    Gỗ",C_CYAN);
+    for(int i=0;i<g->result_n&&i<3;i++){int tm=g->result[i].team%3;char b[160];
+        snprintf(b,sizeof(b),"%d  Team %-8s %5d %7u %6u %6u %6u",i+1,teams[tm].name+5,g->result[i].castles,g->result[i].res[3],g->result[i].res[2],g->result[i].res[1],g->result[i].res[0]);
+        line_trunc(y+4+i,x+2,iw,b,tm==0?C_RED:tm==1?C_BLUE:C_PURPLE);}
+    {char b[96];snprintf(b,sizeof(b),g->result[0].team==g->my_team?"Đội bạn đứng nhất!":"Đội bạn hạng %d.",1);int me=0;for(int i=0;i<g->result_n;i++)if(g->result[i].team==g->my_team)me=i+1;
+     if(me>1)snprintf(b,sizeof(b),"Đội bạn hạng %d.",me);
+     line_trunc(y+8,x+2,iw,b,C_GOLD);}
+    line_trunc(y+11,x+2,iw,"[Esc] Rời trận",C_MUTED);}
+static void popup(const UIState*s,int rows,int cols){if(s->game&&s->game->result_n&&s->game->state==2){popup_result(s,rows,cols);return;}if(s->game&&s->quiz_open){popup_quiz(s,rows,cols);return;}if(s->game&&s->shop_open){popup_shop(s,rows,cols);return;}if(s->game&&s->bag_open){popup_bag(s,rows,cols);return;}
 const char*title=s->chat_open?" TEAM CHAT ":s->bag_open?" TEAM INVENTORY ":s->shop_open?" CASTLE SHOP ":" MINING QUIZ ";int w=cols>56?52:cols-6,h=s->chat_open?7:10,y=(rows-h)/2,x=(cols-w)/2;popup_rect=(CellRect){y,x,h,w};fill_rect(y,x,h,w);draw_box(y,x,h,w,C_GOLD,title);if(s->chat_open){if(s->game){draw_text(y+2,x+2,"Chat đội: chưa triển khai (chưa có backend).",C_WHITE);draw_text(y+4,x+2,"Nhấn Esc để đóng.",C_MUTED);}else{draw_text(y+2,x+2,"Mock chat. Type and press Enter to send.",C_WHITE);mvprintw(y+4,x+2,"> %s",s->chat);}}else if(s->bag_open&&s->game){const UIGame*g=s->game;char b[120];int t=g->my_team;snprintf(b,sizeof(b),"Tài nguyên đội: Vàng %u | Sắt %u | Đá %u | Gỗ %u",g->res[t][3],g->res[t][2],g->res[t][1],g->res[t][0]);line_trunc(y+2,x+2,w-4,b,C_WHITE);draw_text(y+4,x+2,"Vật phẩm: chưa triển khai (Phase 5).",C_WHITE);draw_text(y+6,x+2,"Nhấn B hoặc Esc để đóng",C_MUTED);}else if(s->bag_open){draw_text(y+2,x+2,"TEAM RED   Gold 45 | Iron 95 | Stone 280 | Wood 620",C_RED);draw_text(y+4,x+2,"Items: Catapult x1",C_WHITE);draw_text(y+6,x+2,"Press B or Esc to close",C_MUTED);}else if(s->shop_open&&s->game){draw_text(y+2,x+2,"Cửa hàng phòng thủ: chưa triển khai (Phase 5).",C_WHITE);draw_text(y+6,x+2,"Nhấn Esc để đóng.",C_MUTED);}else if(s->shop_open){draw_text(y+2,x+2,"Fence 200 DEF   Wood wall 1000 DEF",C_WHITE);draw_text(y+4,x+2,"Stone wall 3000 DEF   Legend wall 8000 DEF",C_WHITE);draw_text(y+6,x+2,"Mock shop. Esc closes.",C_MUTED);}else{draw_text(y+2,x+2,"Which resource is produced by this site?",C_WHITE);draw_text(y+4,x+2,"1) Wood     2) Stone     3) Iron",C_GOLD);draw_text(y+6,x+2,"Mock quiz. Esc closes.",C_MUTED);}}
 static void present_sixel(const UIState *s,const GraphicsAssets *assets,int rows,int cols);
 void render_ui(const UIState*s,const GraphicsAssets *assets){int rows,cols;getmaxyx(stdscr,rows,cols);erase();board_rect=popup_rect=(CellRect){0,0,0,0};init_colors();if(rows<24||cols<80){centered(rows/2,0,cols,"Terminal too small. Resize to at least 80x24.",C_GOLD);refresh();return;}
  draw_box(0,0,3,cols,C_CYAN,NULL);if(s->real){draw_text(1,2,cols<104?"CONQUEST":"CONQUEST: ĐẤU TRƯỜNG LÂU ĐÀI",C_GOLD);int mx=cols<104?14:cols/3,px2=cols<104?26:cols/2,tx=cols<104?cols/2+4:cols*3/4;mvprintw(1,mx,"%s",s->hdr_match);mvprintw(1,px2,"Player: %.20s",s->hdr_player);mvprintw(1,tx,"%.30s",s->hdr_team);if(s->game)mvprintw(1,cols-11,"%s",s->game->clock);}else if(cols<104){draw_text(1,2,"CONQUEST",C_GOLD);mvprintw(1,14,"#003");mvprintw(1,25,"03:17:26");mvprintw(1,42,"Team Red");}else{draw_text(1,2,"CONQUEST: ĐẤU TRƯỜNG LÂU ĐÀI",C_GOLD);mvprintw(1,cols/3,"Match #003");mvprintw(1,cols/2,"Time 03:17:26");mvprintw(1,cols*3/4,"Team: Team Red");}
  int bottom=rows-5,available=bottom-4,side=cols/3;if(side<(cols<100?30:36))side=cols<100?30:36;if(cols-side<44)side=cols-44;board(4,1,available,cols-side-2,s,assets);side_panel(4,cols-side,available,side-1,current_location(s),s);
  draw_box(bottom,1,3,cols-2,C_CYAN," MATCH LOG ");if(s->real)line_trunc(bottom+1,14,cols-18,s->notice,C_WHITE);else mvaddnstr(bottom+1,14,s->notice,cols-18);
- mvhline(rows-1,0,ACS_HLINE,cols);if(s->real)mvprintw(rows-2,2,cols<105?"[WASD] Đi  [Q] Khai thác  [B] Kho  [F] Shop  [Esc] Rời trận":"[WASD/Mũi tên] Di chuyển   [Q] Khai thác mỏ   [B] Kho   [F] Cửa hàng   [Enter] Chat   [Esc] Đóng/Rời trận");else if(cols<105)mvprintw(rows-2,2,"[WASD] Move [Q] Use [F] Shop [B] Bag [Enter] Chat [Esc] Quit");else mvprintw(rows-2,2,"[WASD/Arrows] Move   [Q] Interact   [F] Shop   [B] Inventory   [Enter] Chat   [Esc] Close/Quit");
- if(s->bag_open||s->chat_open||s->quiz_open||s->shop_open)popup(s,rows,cols);
+ mvhline(rows-1,0,ACS_HLINE,cols);if(s->real)mvprintw(rows-2,2,cols<105?"[WASD] Đi [Q] Đố [F] Shop [B] Kho [E] Xây [T] Đánh [Esc]":"[WASD] Di chuyển  [Q] Câu đố mỏ/lâu đài  [F] Shop  [B] Kho  [E] Xây  [X] Phá bỏ  [T] Tấn công  [Esc] Đóng/Rời");else if(cols<105)mvprintw(rows-2,2,"[WASD] Move [Q] Use [F] Shop [B] Bag [Enter] Chat [Esc] Quit");else mvprintw(rows-2,2,"[WASD/Arrows] Move   [Q] Interact   [F] Shop   [B] Inventory   [Enter] Chat   [Esc] Close/Quit");
+ if(s->bag_open||s->chat_open||s->quiz_open||s->shop_open||(s->game&&s->game->result_n))popup(s,rows,cols);
  if(g_backend.debug){char dbg[512];snprintf(dbg,sizeof(dbg)," backend=%s cell=%dx%d %s frame=%dms %s ",g_backend.name,g_backend.cell_w,g_backend.cell_h,g_backend.detail,frame_ms,g_backend.kind==BACKEND_SIXEL?hires_report:"canvas=half-block 1 art px per cell column / half row");mvaddnstr(rows-1,2,dbg,cols-4);}
  refresh();present_sixel(s,assets,rows,cols);}
 

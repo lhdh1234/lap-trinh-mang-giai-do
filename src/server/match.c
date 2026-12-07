@@ -16,7 +16,7 @@
 #include <string.h>
 #include <unistd.h>
 
-typedef struct { uint32_t user_id; uint8_t team; char name[LB_USER_MAX + 1]; } Member;
+typedef struct { uint32_t user_id; uint8_t team; char name[LB_USER_MAX + 1]; uint32_t last_req; } Member;   /* last_req: id của lệnh game gần nhất đã nhận */
 typedef struct {
     int adopted;
     bool started, had_clients;
@@ -104,6 +104,11 @@ static size_t pack_snapshot(const Game *g, int64_t now, uint8_t *out, size_t cap
         o->user_id = p->user_id; o->team = p->team; o->x = p->x; o->y = p->y; o->connected = p->connected;
         snprintf(o->name, sizeof(o->name), "%s", p->name);
     }
+    for (int c = 0; c < GM_CASTLES; c++) {
+        s.castle[c].owner = (uint8_t)(g->castle[c].owner + 1);
+        s.castle[c].item = g->castle[c].item < 0 ? GP_NO_ITEM : (uint8_t)g->castle[c].item;
+        s.castle[c].def = g->castle[c].def; s.castle[c].cversion = g->castle[c].version;
+    }
     return gp_pack_snapshot(out, cap, &s);
 }
 
@@ -126,6 +131,43 @@ static void send_time_sync(Worker *w, int64_t now) {
     m->next_sync_ms = now + GE_TIME_SYNC_MS;
 }
 
+static void send_castle(Worker *w, int c, int reason) {
+    const GameCastle *cs = &M(w)->game.castle[c];
+    GpCastleUpdate u = { M(w)->game.version, (uint8_t)c, (uint8_t)(cs->owner + 1), cs->item < 0 ? GP_NO_ITEM : (uint8_t)cs->item, cs->def, cs->version, (uint8_t)reason };
+    uint8_t b[32];
+    broadcast(w, CQ_CASTLE_STATE_UPDATED, b, gp_pack_castle_update(b, sizeof(b), &u));
+}
+
+/* Kho thuộc về đội: chỉ gửi cho thành viên đội đó (đội khác không xem được kho của nhau). */
+static void send_inventory(Worker *w, Conn *only, int team) {
+    GpInventory inv;
+    memset(&inv, 0, sizeof(inv));
+    inv.n = IT_COUNT;
+    for (int i = 0; i < IT_COUNT; i++) inv.count[i] = M(w)->game.inv[team][i];
+    uint8_t b[64];
+    size_t n = gp_pack_inventory(b, sizeof(b), &inv);
+    for (int i = 0; i < w->nconns; i++) {
+        Conn *c = w->conns[i];
+        const Member *mem = c->app;
+        if (!mem || c->dead || (only && c != only) || mem->team != team + 1) continue;
+        send_one(c, CQ_INVENTORY_STATE, 0, b, n);
+    }
+}
+
+static void send_catalog(Conn *c) {
+    GpCatalog cat;
+    memset(&cat, 0, sizeof(cat));
+    cat.n = IT_COUNT;
+    for (int i = 0; i < IT_COUNT; i++) {
+        const ItemDef *d = &item_catalog[i];
+        cat.it[i].id = d->id; cat.it[i].kind = d->kind; cat.it[i].power = d->power;
+        for (int k = 0; k < 3; k++) cat.it[i].cost[k] = d->cost[k];
+        snprintf(cat.it[i].name, sizeof(cat.it[i].name), "%s", d->name);
+    }
+    uint8_t b[256];
+    send_one(c, CQ_ITEM_CATALOG, 0, b, gp_pack_catalog(b, sizeof(b), &cat));
+}
+
 static void send_finished(Worker *w) {
     Match *m = M(w);
     if (m->finish_sent) return;                                   /* MATCH_FINISHED đúng một lần */
@@ -138,6 +180,7 @@ static void send_finished(Worker *w) {
     game_rank(g, order);
     for (int i = 0; i < LB_TEAMS; i++) {
         f.r[i].team = (uint8_t)order[i];
+        f.r[i].castles = (uint8_t)game_castles_owned(g, order[i]);
         for (int k = 0; k < RES_COUNT; k++) f.r[i].res[k] = g->res[order[i]][k];
     }
     uint8_t b[128];
@@ -206,6 +249,7 @@ static void start_match(Worker *w, uint32_t expected) {
         size_t mlen = lb_pack_match_started(mb, sizeof(mb), &ms);
         if (!conn_send(c, CQ_MATCH_STARTED, 0, mb, mlen) || !blen || !conn_send(c, CQ_MATCH_BOOTSTRAP, 0, bb, blen) ||
             !slen || !conn_send(c, CQ_GAME_SNAPSHOT, 0, sb, slen)) conn_kill(c, "send queue overflow");
+        else { send_catalog(c); send_inventory(w, c, mem->team - 1); }
     }
     m->started = true;
     IpcMatchInfo mi = { w->spec.room_id, w->spec.id, (uint32_t)getpid(), 0 };
@@ -235,6 +279,16 @@ static CqErrorCode map_err(GameErr e) {
     case GE_E_HAVE_RIGHT: return CQ_E_HAVE_RIGHT;
     case GE_E_RIGHT_LIMIT: return CQ_E_RIGHT_LIMIT;
     case GE_E_NOT_PLAYER: return CQ_E_BAD_STATE;
+    case GE_E_NO_CASTLE: return CQ_E_NO_CASTLE;
+    case GE_E_OWN_CASTLE: return CQ_E_OWN_CASTLE;
+    case GE_E_DEFENDED: return CQ_E_DEFENDED;
+    case GE_E_NO_DEFENSE: return CQ_E_NO_DEFENSE;
+    case GE_E_NO_ITEM: return CQ_E_NO_ITEM;
+    case GE_E_FUNDS: return CQ_E_FUNDS;
+    case GE_E_HAS_DEFENSE: return CQ_E_HAS_DEFENSE;
+    case GE_E_NOT_OWNER: return CQ_E_NOT_OWNER;
+    case GE_E_INV_FULL: return CQ_E_INV_FULL;
+    case GE_E_STALE: return CQ_E_NO_QUIZ;
     default: return CQ_E_INVALID_INPUT;
     }
 }
@@ -278,9 +332,14 @@ static void do_answer(Worker *w, Conn *c, uint32_t req, const uint8_t *pl, size_
     GameAnswer a;
     GameErr e = game_answer(&m->game, mem->user_id, session, choice, cq_now_ms(), &a);
     if (e != GE_OK) { conn_reply_error(w, c, req, map_err(e), game_err_text(e)); return; }
-    GpQuizResult r = { session, a.correct, (uint8_t)(a.granted ? 1 : a.correct ? 2 : 0), a.mine, a.res };
+    GpQuizResult r = { session, a.correct, (uint8_t)(a.captured ? 3 : a.granted ? 1 : a.correct ? 2 : 0), a.mine, a.res };
     uint8_t b[32];
     send_one(c, CQ_QUIZ_RESULT, req, b, gp_pack_quiz_result(b, sizeof(b), &r));
+    if (a.captured) {
+        int c = a.mine - GM_MINES;
+        send_castle(w, c, GP_CASTLE_CAPTURED);
+        logger_log(w->lg, LOG_INFO, "match %u: team %u captured castle C%d (answered by '%s')", w->spec.id, mem->team, c + 1, mem->name);
+    }
     if (a.granted) {
         GpRight rt = { m->game.version, (uint8_t)(mem->team - 1), a.mine, a.res, 1 };
         broadcast(w, CQ_MINING_RIGHT_UPDATED, b, gp_pack_right(b, sizeof(b), &rt));
@@ -289,18 +348,81 @@ static void do_answer(Worker *w, Conn *c, uint32_t req, const uint8_t *pl, size_
     }
 }
 
+static void do_buy(Worker *w, Conn *c, uint32_t req, const uint8_t *pl, size_t n) {
+    Match *m = M(w);
+    Member *mem = c->app;
+    int item, qty;
+    if (!gp_unpack_buy_request(pl, n, &item, &qty)) { conn_reply_error(w, c, req, CQ_E_INVALID_INPUT, "bad buy request"); return; }
+    GameBuy r;
+    GameErr e = game_buy(&m->game, mem->user_id, item, (uint32_t)qty, cq_now_ms(), &r);
+    if (e != GE_OK) { conn_reply_error(w, c, req, map_err(e), game_err_text(e)); return; }
+    GpBuyResult x = { r.item, (uint16_t)r.qty, r.new_count };
+    uint8_t b[16];
+    send_one(c, CQ_SHOP_BUY_RESULT, req, b, gp_pack_buy_result(b, sizeof(b), &x));
+    send_inventory(w, NULL, mem->team - 1);
+    send_resources(w, &m->game);                                  /* tài nguyên của đội đã đổi: cho mọi người xem */
+    logger_log(w->lg, LOG_INFO, "match %u: team %u bought %ux %s ('%s')", w->spec.id, mem->team, r.qty, item_catalog[r.item].name, mem->name);
+}
+
+static void do_build(Worker *w, Conn *c, uint32_t req, const uint8_t *pl, size_t n, bool remove) {
+    Match *m = M(w);
+    Member *mem = c->app;
+    GameBuild r;
+    GameErr e;
+    if (remove) e = game_remove_defense(&m->game, mem->user_id, cq_now_ms(), &r);
+    else {
+        if (n != 1) { conn_reply_error(w, c, req, CQ_E_INVALID_INPUT, "bad build request"); return; }
+        e = game_build(&m->game, mem->user_id, pl[0], cq_now_ms(), &r);
+    }
+    if (e != GE_OK) { conn_reply_error(w, c, req, map_err(e), game_err_text(e)); return; }
+    GpBuildResult x = { r.castle, remove ? GP_NO_ITEM : r.item, r.def };
+    uint8_t b[16];
+    send_one(c, CQ_DEFENSE_BUILD_RESULT, req, b, gp_pack_build_result(b, sizeof(b), &x));
+    send_castle(w, r.castle, remove ? GP_CASTLE_REMOVED : GP_CASTLE_BUILT);
+    if (!remove) send_inventory(w, NULL, mem->team - 1);
+    logger_log(w->lg, LOG_INFO, "match %u: team %u %s on C%d ('%s')", w->spec.id, mem->team, remove ? "removed its defence" : "built a defence", r.castle + 1, mem->name);
+}
+
+static void do_attack(Worker *w, Conn *c, uint32_t req, const uint8_t *pl, size_t n) {
+    Match *m = M(w);
+    Member *mem = c->app;
+    if (n != 1) { conn_reply_error(w, c, req, CQ_E_INVALID_INPUT, "bad attack request"); return; }
+    GameAttack r;
+    GameErr e = game_attack(&m->game, mem->user_id, pl[0], cq_now_ms(), &r);
+    if (e != GE_OK) { conn_reply_error(w, c, req, map_err(e), game_err_text(e)); return; }
+    GpAttackResult x = { r.castle, r.weapon, r.destroyed, r.atk, r.def_before };
+    uint8_t b[16];
+    send_one(c, CQ_ATTACK_RESULT, req, b, gp_pack_attack_result(b, sizeof(b), &x));
+    send_inventory(w, NULL, mem->team - 1);
+    if (r.destroyed) send_castle(w, r.castle, GP_CASTLE_DESTROYED);
+    logger_log(w->lg, LOG_INFO, "match %u: team %u attacked C%d with %s (ATK %u vs DEF %u): %s", w->spec.id, mem->team, r.castle + 1,
+               item_catalog[r.weapon].name, r.atk, r.def_before, r.destroyed ? "defence destroyed" : "held");
+}
+
 static void match_on_frame(Worker *w, Conn *c, const CqHeader *h, const uint8_t *pl) {
     Match *m = M(w);
-    bool game_cmd = h->type == CQ_MOVE_REQUEST || h->type == CQ_INTERACT_REQUEST || h->type == CQ_QUIZ_ANSWER;
+    bool game_cmd = h->type == CQ_MOVE_REQUEST || h->type == CQ_INTERACT_REQUEST || h->type == CQ_QUIZ_ANSWER ||
+                    h->type == CQ_SHOP_BUY_REQUEST || h->type == CQ_DEFENSE_BUILD_REQUEST || h->type == CQ_DEFENSE_REMOVE_REQUEST ||
+                    h->type == CQ_ATTACK_REQUEST;
     if (!game_cmd || !m->game_ok || !c->app) {
         conn_reply_error(w, c, h->request_id, CQ_E_BAD_STATE, "lobby commands are not available during a match");
         return;
     }
     advance(w);                                                   /* tick đến hạn xử lý trước lệnh này */
     if (c->dead) return;
+    Member *me = c->app;
+    if (h->request_id <= me->last_req) {                          /* id phải tăng dần: lệnh gửi lại/lặp không bao giờ được xử lý hai lần */
+        conn_reply_error(w, c, h->request_id, CQ_E_DUPLICATE, "duplicate or out-of-order request id");
+        return;
+    }
+    me->last_req = h->request_id;
     switch (h->type) {
     case CQ_MOVE_REQUEST: do_move(w, c, h->request_id, pl, h->payload_len); break;
     case CQ_INTERACT_REQUEST: do_interact(w, c, h->request_id, pl, h->payload_len); break;
+    case CQ_SHOP_BUY_REQUEST: do_buy(w, c, h->request_id, pl, h->payload_len); break;
+    case CQ_DEFENSE_BUILD_REQUEST: do_build(w, c, h->request_id, pl, h->payload_len, false); break;
+    case CQ_DEFENSE_REMOVE_REQUEST: do_build(w, c, h->request_id, pl, h->payload_len, true); break;
+    case CQ_ATTACK_REQUEST: do_attack(w, c, h->request_id, pl, h->payload_len); break;
     default: do_answer(w, c, h->request_id, pl, h->payload_len); break;
     }
 }

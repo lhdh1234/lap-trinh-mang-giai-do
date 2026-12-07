@@ -37,9 +37,19 @@ typedef struct {
     unsigned quiz_results;
     GpFinished finished;
     unsigned moved_n, resources_n, rights_n, sync_n, finished_n, snapshot_n;
+    /* Phase 5: dữ liệu server gửi. Catalog đến từ server (không có bản sao riêng ở client); không trừ tiền/kho cục bộ. */
+    bool have_catalog, have_inventory;
+    GpCatalog catalog;
+    GpInventory inventory;             /* kho của ĐỘI mình (server chỉ gửi cho đội sở hữu) */
+    GpBuyResult buy_result;
+    GpBuildResult build_result;
+    GpAttackResult attack_result;
+    GpCastleUpdate castle_update;      /* thay đổi lâu đài gần nhất */
+    unsigned catalog_n, inventory_n, buy_n, build_n, attack_n, castle_n;
     char log[8][112];                  /* Match Log: dòng mới nhất ở cuối; dựng từ chênh lệch tài nguyên và sự kiện quyền */
+    bool log_tick[8];                  /* dòng log là sản lượng/tick (không phải sự kiện) */
     int nlog;
-    unsigned log_n;
+    unsigned log_n, event_log_n;       /* event_log_n: số dòng KHÔNG phải tick */
     /* replies */
     uint32_t reply_req;                /* request id of the latest reply (0 = unsolicited) */
     uint8_t reply_type;                /* CQ_OK / CQ_ERROR / CQ_AUTH_OK / CQ_ROOM_STATE / CQ_ROOM_LIST ... */
@@ -84,6 +94,13 @@ uint32_t cl_start_match(Client *c);
 uint32_t cl_move(Client *c, int x, int y);
 uint32_t cl_interact(Client *c, int res);
 uint32_t cl_answer(Client *c, int choice);
+/* Phase 5. item: id trong ITEM_CATALOG do server gửi. Server xác thực toàn bộ; thất bại trả CQ_ERROR có mã rõ ràng. */
+uint32_t cl_buy(Client *c, int item, int qty);
+uint32_t cl_build(Client *c, int item);
+uint32_t cl_remove_defense(Client *c);
+uint32_t cl_attack(Client *c, int weapon);
+/* Tên vật phẩm theo catalog server đã gửi ("?" nếu chưa có). */
+const char *cl_item_name(const Client *c, int item);
 /* Vị trí đã biết của người chơi `user_id` (NULL nếu không có). */
 const GpPlayer *cl_game_player(const Client *c, uint32_t user_id);
 /* Thời gian còn lại ước lượng (ms) = giá trị server gửi trừ thời gian trôi qua; 0 khi đã kết thúc. */

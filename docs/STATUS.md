@@ -2,11 +2,35 @@
 
 ## Hiện tại
 
-- **Phase:** 4 — Game Engine: **đã cài đặt và kiểm thử, chờ nghiệm thu** (xem mục "Phase 4" ngay dưới). Phase 5 chưa bắt đầu.
+- **Phase:** 5 — Castle & Combat: **đã cài đặt và kiểm thử, chờ nghiệm thu** (mục "Phase 5" ngay dưới). Phase 6 chưa bắt đầu. Phase 4 (Game Engine) vẫn chờ nghiệm thu như trước.
+- **Checkpoint Git:** Phase 3 + Phase 4 (chưa nghiệm thu) được lưu ở commit `92c6005` trên nhánh `checkpoint/phase3-4-unaccepted`; nhánh làm việc hiện tại `phase5-castle-combat`. Mã Phase 5 **chưa commit** (chờ nghiệm thu).
 - **Checkpoint Phase 3:** đã cài đặt và kiểm thử (mục "Phase 3" bên dưới) nhưng **chưa commit** vì còn một tiêu chí nghiệm thu chưa được xác nhận: **Sixel trên Windows Terminal thật** (người dùng chưa xác nhận). Khi có xác nhận: cập nhật mục này + `ROADMAP.md`, rồi commit `Complete Phase 3: Authentication, lobby and match handoff`. Mã Phase 3 và Phase 4 hiện cùng nằm trong working tree; khi tách commit cần chọn file/hunk cẩn thận (Phase 4 sửa chung `protocol.*`, `server.h`, `worker.c`, `match.c`, `client_model.*`, `ui.h`, `renderer.c`, `hires.c`, `ui_client.c`, `Makefile`).
 - **Phase 2:** Network Core đã nghiệm thu, commit `7291aea`. **Phase 1:** Battlefield UI nghiệm thu, commit `105c2b5`.
 - **Git:** mã Phase 3 và Phase 4 **chưa commit** (chờ nghiệm thu); `.vscode/` không được commit.
 - **Client thật** (`make term`) chơi được vòng khai thác; `make ui-demo` vẫn là mock độc lập.
+
+## Phase 5 — Castle & Combat (2026-12-08)
+
+Thiết kế: `COMBAT_DESIGN.md`. Giao thức: `PROTOCOL.md` ("Phase 5"). Chính sách demo: `REQUIREMENTS.md` ("Quyết định tạm thời Phase 5").
+
+**Đã làm (5.1–5.10):** trạng thái lâu đài (chủ/DEF/phòng thủ/câu hỏi khó/version); quiz chiếm lâu đài (dùng lại 20 câu khó, câu mới khác câu vừa dùng, phiên bị hủy khi state đổi); vàng +5/lâu đài/tick; Item Catalog 7 vật phẩm (nguồn duy nhất, server gửi cho client); Shop nguyên tử; kho chung theo đội; xây/phá bỏ phòng thủ; vũ khí và tấn công (ATK >= DEF); bảng xếp hạng + `MATCH_FINISHED` có số lâu đài; UI thật: lâu đài theo chủ, tường phòng thủ (Sixel + Half Block), panel lâu đài, Shop, Kho, quiz lâu đài, Match Log, màn hình kết quả.
+
+**Kiểm thử (WSL Ubuntu, GCC `-Werror`):**
+
+| Lệnh | Kết quả |
+| --- | --- |
+| `make test-combat` | `test_combat` 368 + `test_combat_net` 120 (TCP thật, 3 người, 2 trận song song) — 0 lỗi |
+| `make test-combat-asan` / `-tsan` | 368 + 120 / 120 — 0 lỗi, không cảnh báo |
+| `make test-game` / `-asan` / `-tsan` (Phase 4, hồi quy) | 6974 + 131 / 6974 + 131 / 131 — 0 lỗi |
+| `make test-lobby` / `-asan` / `-tsan` (Phase 3) | 130 + 35 + 204 — 0 lỗi |
+| `make test-network` / `test-asan` / `test-tsan` (Phase 2) | 379 + 7 + 163 — 0 lỗi |
+| `make test-hires` (ASan/UBSan, ảnh Sixel ngoài màn hình) | 49 — 0 lỗi; ảnh đổi theo chủ/loại phòng thủ |
+| `tools/ui_combat_smoke.sh` (2 client tmux, Half Block) | chiếm C1/C2, Shop, Kho, xây, thấy tường ở client kia, bị chặn quiz, màn kết quả — PASSED |
+| `make all`, `make ui-demo` | sạch, `ui-demo` vẫn mock độc lập |
+
+**Lỗi tìm thấy khi làm Phase 5 và đã sửa:** (1) `netclient.c` đóng kết nối khi nhận type mới (danh sách type hợp lệ phía client) → thêm 6 type vào danh sách; (2) dòng sản lượng mỗi tick đè thông báo lỗi/kết quả ở Match Log → tách "dòng tick" khỏi "dòng sự kiện" (`event_log_n`); (3) test dùng `reply_req` trùng id: đã làm rõ khi kiểm tra `DUPLICATE`.
+
+**Chưa xác nhận / giới hạn:** các điểm trong `REQUIREMENTS.md` "Quyết định tạm thời Phase 5" (kho chung đội, mua ở mọi lâu đài, ATK<DEF vẫn tiêu thụ vũ khí, chủ phá bỏ được, không chiếm khi còn DEF) và xếp hạng (#1) vẫn là điểm mở. **Sixel chưa được kiểm tra trên Windows Terminal thật**: chỉ kiểm khung ảnh ngoài màn hình và Half Block qua tmux. Panel hiển thị "+5/30s" theo chu kỳ chuẩn dù server chạy tick rút gọn khi test. Chat/reconnect chưa có (Phase 6). Smoke tmux phải brute-force đáp án quiz qua UI (không có cheat).
 
 ## Phase 4 — Review cuối (2026-12-08)
 

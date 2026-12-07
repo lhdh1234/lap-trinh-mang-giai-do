@@ -15,7 +15,16 @@
 #define GE_YIELD_STONE     15u
 #define GE_YIELD_IRON      5u
 
-/* ---- Chính sách demo ---- */
+#define GE_YIELD_GOLD      5u                       /* vàng mỗi lâu đài đang chiếm, mỗi chu kỳ */
+
+/* ---- Phase 5: chính sách demo (chưa xác nhận, REQUIREMENTS.md "Quyết định tạm thời Phase 5") ---- */
+#define GE_CASTLE_START_DEF 0u                      /* lâu đài ban đầu trung lập, DEF 0 */
+#define GE_SHOP_MAX_QTY    99u                      /* số lượng tối đa mỗi lần mua */
+#define GE_INV_MAX         9999u                    /* tối đa mỗi loại vật phẩm trong kho của đội */
+#define GE_SHOP_AT_CASTLE  1                        /* 1: chỉ mua khi đứng ở một lâu đài (cửa hàng theo ngữ cảnh lâu đài) */
+#define GE_WEAPON_SPENT_ON_FAIL 1                   /* 1: tấn công hợp lệ nhưng ATK < DEF vẫn tiêu thụ vũ khí */
+
+/* ---- Chính sách demo (Phase 4) ---- */
 #define GE_START_WOOD      0u
 #define GE_START_STONE     0u
 #define GE_START_IRON      0u

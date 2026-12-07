@@ -96,3 +96,7 @@ Chi tiết: `GAME_ENGINE_DESIGN.md`. Ranh giới:
 - **Client:** `client_model.c` mở rộng để phản chiếu snapshot/delta (không luật) → `ui_client.c` đổi phím thành yêu cầu (`MOVE_REQUEST`, `INTERACT_REQUEST`, `QUIZ_ANSWER`) và chuyển dữ liệu server thành `UIGame` → renderer chỉ vẽ `UIGame`. `UIState.game == NULL` trong `make ui-demo` nên bản mock không đổi.
 - **Thời gian:** `WorkerOps.next_deadline` đưa hạn kế tiếp vào poll timeout của lõi Phase 2 (không thread, không sleep).
 - **State ownership:** một `Game` cho một Match Worker; server là nguồn sự thật duy nhất; client chỉ gửi *ý định* (ô đích, lựa chọn), server kiểm tra tất cả.
+
+## Hiện trạng Phase 5 (đã cài đặt): Castle & Combat
+
+Chi tiết: `COMBAT_DESIGN.md`. Ranh giới giữ nguyên: **luật** ở `game.c` + `items.c`/`game_config.h`; **mạng** ở `match.c` (lấy danh tính từ kết nối, chống lặp `request_id`, gửi `INVENTORY_STATE` chỉ cho đúng đội, broadcast `CASTLE_STATE_UPDATED`); **UI** (`client_model.c` → `ui_client.c` → `UIGame` → `renderer.c`/`hires.c`) chỉ phản chiếu dữ liệu server. Danh mục vật phẩm có một nguồn (`items.c`), server gửi cho client. Không có state mock trong client thật; `make ui-demo` vẫn là bản mock độc lập (`UIState.game == NULL`).

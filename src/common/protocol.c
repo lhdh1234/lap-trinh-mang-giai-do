@@ -64,6 +64,15 @@ bool cq_payload_valid(uint8_t type, const uint8_t *payload, size_t len) {
     case CQ_RESOURCE_UPDATED: return len == 8 + 12 * 4;
     case CQ_MATCH_TIME_SYNC: return len == 13;
     case CQ_MATCH_FINISHED: return len >= 9;
+    case CQ_ITEM_CATALOG: return len >= 1 && len <= 1 + 255 * 24;
+    case CQ_SHOP_BUY_REQUEST: return len == 3;
+    case CQ_SHOP_BUY_RESULT: return len == 7;
+    case CQ_INVENTORY_STATE: return len >= 1 && len <= 1 + 4 * 32;
+    case CQ_DEFENSE_BUILD_REQUEST: case CQ_ATTACK_REQUEST: return len == 1;
+    case CQ_DEFENSE_BUILD_RESULT: return len == 6;
+    case CQ_DEFENSE_REMOVE_REQUEST: return len == 0;
+    case CQ_ATTACK_RESULT: return len == 11;
+    case CQ_CASTLE_STATE_UPDATED: return len == 16;
     default:            return false;
     }
 }
@@ -83,7 +92,9 @@ const char *cq_type_name(uint8_t type) {
         "LEAVE_ROOM", "ROOM_STATE", "JOIN_TEAM", "LEAVE_TEAM", "READY", "NOT_READY", "START_MATCH",
         "MATCH_STARTED", "MATCH_BOOTSTRAP", "SERVER_EVENT", "GAME_SNAPSHOT", "MOVE_REQUEST", "MOVE_RESULT",
         "PLAYER_MOVED", "INTERACT_REQUEST", "QUIZ_DATA", "QUIZ_ANSWER", "QUIZ_RESULT", "MINING_RIGHT_UPDATED",
-        "RESOURCE_UPDATED", "MATCH_TIME_SYNC", "MATCH_FINISHED" };
+        "RESOURCE_UPDATED", "MATCH_TIME_SYNC", "MATCH_FINISHED", "ITEM_CATALOG", "SHOP_BUY_REQUEST", "SHOP_BUY_RESULT",
+        "INVENTORY_STATE", "DEFENSE_BUILD_REQUEST", "DEFENSE_BUILD_RESULT", "DEFENSE_REMOVE_REQUEST", "ATTACK_REQUEST", "ATTACK_RESULT",
+        "CASTLE_STATE_UPDATED" };
     return type <= CQ_TYPE_MAX ? names[type] : "?";
 }
 

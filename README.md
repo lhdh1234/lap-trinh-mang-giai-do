@@ -177,3 +177,31 @@ make test-game         # test_game (unit: map, bank, state, move, quiz, mining, 
 make test-game-asan    # same under ASan + UBSan
 make test-game-tsan    # server under TSan
 ```
+
+## Castle & Combat (Phase 5)
+
+Chiếm lâu đài bằng câu đố khó, thu vàng, mua vật phẩm, xây phòng thủ, tấn công. Thiết kế: [`docs/COMBAT_DESIGN.md`](docs/COMBAT_DESIGN.md); giao thức: [`docs/PROTOCOL.md`](docs/PROTOCOL.md); luật chưa xác nhận (chính sách demo): [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md).
+
+| Vật phẩm | DEF/ATK | Gỗ | Đá | Sắt |
+| --- | --- | --- | --- | --- |
+| Fence | DEF 200 | 200 | 50 | 0 |
+| Wood Wall | DEF 1000 | 1000 | 100 | 100 |
+| Stone Wall | DEF 3000 | 200 | 1000 | 200 |
+| Legend Wall | DEF 8000 | 1000 | 2000 | 1000 |
+| Ballista | ATK 1000 | 1500 | 0 | 200 |
+| Catapult | ATK 3000 | 400 | 1500 | 300 |
+| Cannon | ATK 8000 | 500 | 2500 | 1800 |
+
+**Luật:** mỗi lâu đài đang chiếm cho chủ +5 vàng mỗi 30 s. Phá phòng thủ khi **ATK >= DEF**; vũ khí dùng một lần (demo: tấn công hợp lệ nhưng ATK < DEF vẫn tiêu thụ vũ khí). Phá tường **không** tự chiếm: sau đó phải trả lời câu đố khó. Kho dùng chung cả đội (chính sách demo). Xếp hạng: vàng → sắt → đá → gỗ (điểm mở #1 chưa xác nhận).
+
+**Chạy:** `make server term`, rồi `build/cq_server --port 5555 --tick-ms 2000 --match-ms 900000` và hai terminal `build/cq_term --port 5555` (hai đội khác nhau). Phím trong lâu đài: `Q` câu đố chiếm, `F` Shop (`1–7` mua, `+` đổi số lượng), `B` Kho (`1–7` chọn, `Enter` dùng), `E` xây, `X` phá bỏ, `T` tấn công, `Esc` đóng/rời.
+
+**Demo vòng đầy đủ nhanh:** (1) Đội A và B cùng đi tới M1, khai thác gỗ + đá (A) / gỗ + sắt (B); (2) A đi tới C1, `Q`, trả lời đúng để chiếm; B chiếm C2 — vàng +5 mỗi tick; (3) khi đủ tài nguyên, A đứng ở C1: `F`, `1` mua Fence; `B`, `1`, `Enter` xây (DEF 200 hiện trên cả hai màn hình); (4) B chờ đủ 1500 gỗ + 200 sắt, ở lâu đài của B: `F`, `5` mua Ballista; đi tới C1: `Q` bị chặn ("còn phòng thủ"); `B`, `5`, `Enter` tấn công → phá; (5) `Q` trả lời câu khó → B chiếm C1; hết giờ → màn hình kết quả.
+
+```sh
+make test-combat         # unit (catalog, castle, gold, shop, defence, combat matrix, result) + 2-3 client TCP thật
+make test-combat-asan    # cùng bộ test dưới ASan + UBSan
+make test-combat-tsan    # server dưới TSan
+make test-hires          # ảnh Sixel ngoài màn hình đổi theo chủ/phòng thủ (không phải test terminal thật)
+tools/ui_combat_smoke.sh # hai client tmux (Half Block)
+```

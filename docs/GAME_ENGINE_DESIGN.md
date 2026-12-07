@@ -85,3 +85,7 @@ Chi tiết và liên kết với điểm mở: `REQUIREMENTS.md` "Quyết địn
 - **Demo nhiều người thật:** `README.md` mục "Game Engine (Phase 4)". Để không đợi 30 giây/4 giờ, server nhận `--tick-ms N --match-ms N --move-cooldown-ms N` (mặc định 30000 / 4 giờ / 25).
 - **Test không đợi 4 giờ:** (1) `test_game.c` dùng đồng hồ giả — tua 4 giờ, tick muộn, tick tại ranh giới; (2) `test_match.c` chạy server thật với `--tick-ms 400 --match-ms 6000` và hai client TCP thật đi tới mỏ, trả lời, thấy tài nguyên tăng ở cả hai và kết thúc đúng một lần.
 - Chạy: `make test-game`, `make test-game-asan`, `make test-game-tsan`.
+
+## 12. Mở rộng Phase 5 (Castle & Combat)
+
+Chi tiết: `COMBAT_DESIGN.md`. Engine thêm `GameCastle` (chủ, phòng thủ, câu hỏi khó, version), `Game.inv[team][item]` (kho chung đội), `game_buy/game_build/game_remove_defense/game_attack`; `game_interact/game_answer` rẽ sang nhánh lâu đài khi người chơi đứng ở C1–C3. `castle_changed` tăng version và hủy mọi phiên quiz của lâu đài đó, nên phiên cũ không thể chiếm lâu đài sau khi chủ/phòng thủ đổi. `pay_tick` cộng vàng cho chủ lâu đài (không hồi tố). Mọi lệnh là giao dịch nguyên tử trong luồng đơn của Match Worker; lỗi không đổi state. Test engine: `tests/test_combat.c` (đồng hồ giả); TCP: `tests/test_combat_net.c`.

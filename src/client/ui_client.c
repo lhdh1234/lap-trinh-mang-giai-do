@@ -122,13 +122,14 @@ static void enter_battle(App *a) {
     a->bs.real = true;
     a->bs.game = &a->ug;
     a->move_req = a->game_req = 0;
+    a->ug.sel = -1; a->ug.qty = 1;
     a->last_site = -1;
-    a->seen_log = c->log_n;
+    a->seen_log = c->event_log_n;
     a->finish_noted = false;
     snprintf(a->bs.hdr_match, sizeof(a->bs.hdr_match), "Match #%u", c->match.match_id);
     snprintf(a->bs.hdr_team, sizeof(a->bs.hdr_team), "Team: %s", lb_team_name(c->match.team));
     snprintf(a->bs.hdr_player, sizeof(a->bs.hdr_player), "%s", c->match.username);
-    snprintf(a->bs.notice, sizeof(a->bs.notice), "Trận bắt đầu! Đi tới mỏ M1-M6 rồi nhấn Q để khai thác. Trong trận: %d người chơi.", c->snap.n);
+    snprintf(a->bs.notice, sizeof(a->bs.notice), "Trận bắt đầu! Mỏ M1-M6: Q để khai thác. Lâu đài C1-C3: Q để chiếm, F Shop, B Kho. %d người chơi.", c->snap.n);
     ui_reset_graphics();
     clear();
     a->scr = S_BATTLE;
@@ -496,6 +497,16 @@ static const char *err_vi(int code, const char *fallback) {
     case CQ_E_RIGHT_LIMIT: return "Đội bạn đã đạt giới hạn số quyền khai thác.";
     case CQ_E_BAD_STATE: return "Lệnh này không dùng được lúc này.";
     case CQ_E_INVALID_INPUT: return "Lựa chọn không hợp lệ.";
+    case CQ_E_NO_CASTLE: return "Hãy đứng đúng ô của một lâu đài (C1-C3).";
+    case CQ_E_OWN_CASTLE: return "Đây là lâu đài của đội bạn.";
+    case CQ_E_DEFENDED: return "Lâu đài còn phòng thủ: hãy phá bằng vũ khí trước (T).";
+    case CQ_E_NO_DEFENSE: return "Lâu đài không có phòng thủ để phá hoặc phá bỏ.";
+    case CQ_E_NO_ITEM: return "Kho của đội không có vật phẩm này.";
+    case CQ_E_FUNDS: return "Đội không đủ tài nguyên.";
+    case CQ_E_HAS_DEFENSE: return "Lâu đài đã có phòng thủ: phá bỏ (X) trước khi xây cái mới.";
+    case CQ_E_NOT_OWNER: return "Chỉ đội đang sở hữu lâu đài mới được xây/phá bỏ phòng thủ.";
+    case CQ_E_INV_FULL: return "Kho của đội đã đầy loại vật phẩm này.";
+    case CQ_E_DUPLICATE: return "Yêu cầu trùng lặp bị bỏ qua.";
     default: return fallback;
     }
 }
@@ -530,6 +541,7 @@ static void game_update(App *a) {
     if (a->game_req) {
         if (c->reply_req == a->game_req) {
             if (c->reply_type == CQ_QUIZ_DATA && c->have_quiz) {
+                s->quiz_open = true;
                 g->mode = 2;
                 g->quiz_mine = c->quiz.mine;
                 g->quiz_res = c->quiz.res;
@@ -537,14 +549,18 @@ static void game_update(App *a) {
                 for (int i = 0; i < 4; i++) snprintf(g->qopt[i], sizeof(g->qopt[i]), "%s", c->quiz.opt[i]);
             } else if (c->reply_type == CQ_QUIZ_RESULT) {
                 const GpQuizResult *r = &c->quiz_result;
-                if (r->status == 1) bnote(a, "Đúng! Đội %d được khai thác %s ở M%d: +%d mỗi %d giây.", g->my_team + 1, res_name(r->res), r->mine + 1,
+                if (r->status == 3) bnote(a, "Đã chiếm %s! Lâu đài thuộc đội bạn: +%d vàng mỗi %d giây.", r->mine >= GM_MINES && r->mine < LOCATIONS ? locations[r->mine].name : "lâu đài", (int)GE_YIELD_GOLD, (int)(GE_TICK_MS / 1000));
+                else if (r->mine >= GM_MINES) bnote(a, "Chưa đúng, hoặc lâu đài vừa đổi trạng thái. Câu hỏi đã được thay: nhấn Q để thử lại.");
+                else if (r->status == 1) bnote(a, "Đúng! Đội %d được khai thác %s ở M%d: +%d mỗi %d giây.", g->my_team + 1, res_name(r->res), r->mine + 1,
                                           r->res == 0 ? GE_YIELD_WOOD : r->res == 1 ? GE_YIELD_STONE : GE_YIELD_IRON, (int)(GE_TICK_MS / 1000));
                 else if (r->status == 2) bnote(a, "Đúng, nhưng đội bạn đã có quyền khai thác %s ở M%d rồi.", res_name(r->res), r->mine + 1);
                 else bnote(a, "Chưa đúng. Nhấn Q để thử câu khác (không bị phạt).");
                 close_popups(a);
+            } else if (c->reply_type == CQ_SHOP_BUY_RESULT || c->reply_type == CQ_DEFENSE_BUILD_RESULT || c->reply_type == CQ_ATTACK_RESULT) {
+                /* thông báo do dòng Match Log mới nhất (dựng từ phản hồi của server) hiển thị ở bước 3 */
             } else {
                 bnote(a, "%s", err_vi(c->error_code, c->error_text));
-                close_popups(a);
+                if (s->quiz_open) close_popups(a);                       /* Shop/Kho giữ nguyên để người chơi thử lại */
             }
             a->game_req = 0;
         } else if (now > a->game_deadline) {
@@ -575,21 +591,54 @@ static void game_update(App *a) {
         g->rights[t] = sn->rights[t];
     }
     gp_rank(sn->res, g->rank);
-    g->gen = h ^ (unsigned)g->mode * 7919u ^ (unsigned)g->state * 104729u;
+    for (int k = 0; k < GM_CASTLES; k++) {                                /* trạng thái lâu đài do server báo */
+        g->castle[k].owner = sn->castle[k].owner ? sn->castle[k].owner - 1 : -1;
+        g->castle[k].item = sn->castle[k].item == GP_NO_ITEM ? -1 : sn->castle[k].item;
+        g->castle[k].def = sn->castle[k].def;
+        h = (h ^ (unsigned)(g->castle[k].owner + 2 + (g->castle[k].item + 2) * 8 + (int)g->castle[k].def * 64 + k * 977)) * 16777619u;   /* Sixel vẽ lại khi chủ/phòng thủ đổi */
+    }
+    g->ncat = 0;
+    if (c->have_catalog)
+        for (int i = 0; i < c->catalog.n && i < UI_ITEMS; i++) {
+            const GpItem *it = &c->catalog.it[i];
+            snprintf(g->cat[i].name, sizeof(g->cat[i].name), "%s", it->name);
+            g->cat[i].kind = it->kind; g->cat[i].power = it->power;
+            for (int k = 0; k < 3; k++) g->cat[i].cost[k] = it->cost[k];
+            g->ncat++;
+        }
+    for (int i = 0; i < UI_ITEMS; i++) g->inv[i] = c->have_inventory && i < c->inventory.n ? c->inventory.count[i] : 0;
+    if (g->qty < 1) g->qty = 1;
+    if (g->sel >= g->ncat) g->sel = -1;
+    g->result_n = 0;
+    if (c->have_finished)
+        for (int i = 0; i < c->finished.n && i < 3; i++) {
+            g->result[i].team = c->finished.r[i].team; g->result[i].castles = c->finished.r[i].castles;
+            for (int k = 0; k < 4; k++) g->result[i].res[k] = c->finished.r[i].res[k];
+            g->result_n++;
+        }
+    g->gen = h ^ (unsigned)g->mode * 7919u ^ (unsigned)g->state * 104729u ^ (unsigned)g->result_n * 31337u;
     int64_t left = cl_remaining_ms(c, now) / 1000;
     snprintf(g->clock, sizeof(g->clock), "%02d:%02d:%02d", (int)(left / 3600), (int)(left / 60 % 60), (int)(left % 60));
     /* 3. Match Log line: newest server event, arrival at a site, end of match */
-    if (c->log_n != a->seen_log) { a->seen_log = c->log_n; if (c->nlog > 0) bnote(a, "%s", c->log[c->nlog - 1]); }
+    if (c->event_log_n != a->seen_log) {                                 /* dòng sự kiện mới nhất; sản lượng mỗi tick không đè thông báo */
+        a->seen_log = c->event_log_n;
+        for (int i = c->nlog - 1; i >= 0; i--) if (!c->log_tick[i]) { bnote(a, "%s", c->log[i]); break; }
+    }
     int site = current_location(s);
     if (site != a->last_site) {
         a->last_site = site;
         if (site >= 0 && site < GM_MINES) bnote(a, "Đã đến %s. Nhấn Q để chọn tài nguyên và mở câu đố.", locations[site].name);
-        else if (site >= GM_MINES) bnote(a, "Đã đến %s. Lâu đài chưa triển khai (Phase 5).", locations[site].name);
+        else if (site >= GM_MINES) {
+            const UICastle *cc = &g->castle[site - GM_MINES];
+            if (cc->owner == g->my_team) bnote(a, "Đã đến %s (lâu đài của đội bạn). [F] Shop  [B] Kho  [E] Xây  [X] Phá bỏ phòng thủ.", locations[site].name);
+            else if (cc->def > 0) bnote(a, "Đã đến %s: còn phòng thủ DEF %u. Chọn vũ khí trong Kho (B) rồi nhấn T để tấn công.", locations[site].name, cc->def);
+            else bnote(a, "Đã đến %s: không có phòng thủ. Nhấn Q để trả lời câu đố khó và chiếm lâu đài.", locations[site].name);
+        }
     }
     if (c->have_finished && !a->finish_noted) {
         a->finish_noted = true;
         close_popups(a);
-        bnote(a, "Trận đấu kết thúc! Hạng 1: %s. Nhấn Esc để rời trận.", teams[c->finished.r[0].team % 3].name);
+        bnote(a, "Trận đấu kết thúc! Hạng 1: %s (vàng %u). Nhấn Esc để rời trận.", teams[c->finished.r[0].team % 3].name, c->finished.r[0].res[3]);
     }
 }
 
@@ -612,6 +661,36 @@ static void key_quiz(App *a, wint_t k) {
     }
 }
 
+static void send_game(App *a, uint32_t req) {
+    a->game_req = req;
+    a->game_deadline = cq_now_ms() + 5000;
+    if (!req) bnote(a, "Không gửi được yêu cầu.");
+}
+/* kind 0: xây phòng thủ đã chọn; kind 1: tấn công bằng vũ khí đã chọn. Server xác thực mọi thứ (vị trí, chủ, kho, DEF). */
+static void use_selected(App *a, int kind) {
+    UIGame *g = &a->ug;
+    if (a->game_req) return;
+    if (g->sel < 0 || g->sel >= g->ncat || g->cat[g->sel].kind != kind) {
+        bnote(a, kind == 0 ? "Mở Kho (B) và chọn một công trình phòng thủ (1-4) rồi nhấn E." : "Mở Kho (B) và chọn một vũ khí (5-7) rồi nhấn T.");
+        return;
+    }
+    send_game(a, kind == 0 ? cl_build(&a->cl, g->sel) : cl_attack(&a->cl, g->sel));
+}
+static void key_shop(App *a, wint_t k) {
+    UIGame *g = &a->ug;
+    if (a->game_req) return;
+    if (k == L'+' || k == L'=') { g->qty = g->qty == 1 ? 5 : g->qty == 5 ? 10 : 1; return; }
+    if (k >= L'1' && k <= L'7' && (int)(k - L'1') < g->ncat) send_game(a, cl_buy(&a->cl, (int)(k - L'1'), g->qty));
+}
+static void key_bag(App *a, wint_t k) {
+    UIGame *g = &a->ug;
+    if (k == L'b' || k == L'B') { close_popups(a); return; }
+    if (k >= L'1' && k <= L'7' && (int)(k - L'1') < g->ncat) { g->sel = (int)(k - L'1'); return; }
+    if (k == L'\n' || k == L'\r' || k == KEY_ENTER) {                    /* dùng ngay vật phẩm đã chọn theo ngữ cảnh lâu đài */
+        if (g->sel >= 0 && g->sel < g->ncat) { int kind = g->cat[g->sel].kind; close_popups(a); use_selected(a, kind == 0 ? 0 : 1); }
+    }
+}
+
 static void key_battle(App *a, wint_t k) {
     UIState *s = &a->bs;
     UIGame *g = &a->ug;
@@ -627,14 +706,23 @@ static void key_battle(App *a, wint_t k) {
     if (!c->have_snapshot) return;
     if (popup) {
         if (s->quiz_open) key_quiz(a, k);
-        else if ((k == L'b' || k == L'B') && s->bag_open) close_popups(a);
+        else if (s->shop_open) key_shop(a, k);
+        else if (s->bag_open) key_bag(a, k);
         return;
     }
-    if (k == L'b' || k == L'B') { s->bag_open = true; return; }            /* inventory: not implemented, the popup says so */
+    if (c->snap.state != 1) return;                                      /* sau khi kết thúc chỉ còn Esc để rời trận */
+    if (k == L'b' || k == L'B') { s->bag_open = true; return; }
+    if (k == L'e' || k == L'E') { use_selected(a, 0); return; }
+    if (k == L't' || k == L'T') { use_selected(a, 1); return; }
+    if (k == L'x' || k == L'X') {
+        if (a->game_req) return;
+        send_game(a, cl_remove_defense(c));
+        return;
+    }
     if (k == L'\n' || k == L'\r' || k == KEY_ENTER) { s->chat_open = true; return; }
     if (k == L'f' || k == L'F') {
         int site = current_location(s);
-        if (site >= GM_MINES) s->shop_open = true; else bnote(a, "Cửa hàng chỉ có ở lâu đài (chưa triển khai, Phase 5).");
+        if (site >= GM_MINES) s->shop_open = true; else bnote(a, "Cửa hàng chỉ mở khi bạn đứng ở một lâu đài (C1-C3).");
         return;
     }
     int dx = 0, dy = 0;
@@ -656,7 +744,7 @@ static void key_battle(App *a, wint_t k) {
         if (a->move_req) return;
         int site = current_location(s);
         if (site < 0) bnote(a, "Hãy đứng đúng ô của một mỏ (M1-M6) rồi nhấn Q.");
-        else if (site >= GM_MINES) bnote(a, "Lâu đài: chưa triển khai (Phase 5).");
+        else if (site >= GM_MINES) { if (!a->game_req) send_game(a, cl_interact(c, 0)); }     /* quiz chiếm lâu đài: server kiểm tra vị trí/chủ/phòng thủ */
         else { s->quiz_open = true; g->mode = 1; }
     }
 }

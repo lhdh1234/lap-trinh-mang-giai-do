@@ -12,6 +12,9 @@ typedef enum { POP_NONE, POP_BAG, POP_QUIZ, POP_SHOP } Popup;
 /* Dữ liệu trận do SERVER gửi, đã được ui_client.c chuyển thành dạng vẽ được. NULL trong `make ui-demo` (mock). Renderer chỉ
  * đọc, không có luật chơi ở đây. Chỉ số đội 0..2 (đội 1..3 trên màn hình); res 0 gỗ, 1 đá, 2 sắt, 3 vàng. */
 #define UI_MAX_PLAYERS 9
+#define UI_ITEMS 7
+typedef struct { int owner, item; unsigned def; } UICastle;                       /* owner: -1 trung lập, 0..2 đội; item: -1 không có phòng thủ */
+typedef struct { char name[16]; int kind; unsigned power, cost[3]; } UIItem;      /* kind 0 phòng thủ, 1 vũ khí; cost: gỗ, đá, sắt (từ ITEM_CATALOG của server) */
 typedef struct {
     unsigned gen;                         /* đổi mỗi khi tranh Battlefield phải vẽ lại (vị trí, đội, kết nối) */
     int my_team, state;                   /* state: 1 đang chạy, 2 đã kết thúc */
@@ -24,6 +27,15 @@ typedef struct {
     int quiz_mine, quiz_res;
     char qtext[256], qopt[4][128];
     char clock[16];                       /* thời gian còn lại HH:MM:SS */
+    /* Phase 5: mọi giá trị dưới đây do server gửi; UI không tính giá hay trừ tài nguyên. */
+    UICastle castle[3];
+    int ncat;
+    UIItem cat[UI_ITEMS];
+    unsigned inv[UI_ITEMS];               /* kho của đội mình */
+    int sel;                              /* vật phẩm đang chọn trong Kho (-1 chưa chọn) */
+    int qty;                              /* số lượng mỗi lần mua trong Shop: 1, 5, 10 */
+    int result_n;                         /* > 0 khi trận kết thúc: bảng kết quả cuối theo thứ hạng */
+    struct { int team, castles; unsigned res[4]; } result[3];
 } UIGame;
 typedef struct {
     int px, py, log_offset; bool chat_open, bag_open; char chat[160]; size_t chat_len;
@@ -46,7 +58,7 @@ void render_ui(const UIState *s, const GraphicsAssets *assets);
 void handle_input(UIState *s, wint_t key);
 void draw_box(int y, int x, int h, int w, int color, const char *title);
 void draw_text(int y, int x, const char *text, int color);
-int site_team(const UIState *s, int i); /* màu phe của địa điểm: lâu đài trung lập khi chơi thật (Phase 5 mới có chủ) */
+int site_team(const UIState *s, int i); /* màu phe của địa điểm: chủ lâu đài do server báo (trung lập nếu chưa ai chiếm) */
 int owner_team(const char *owner); /* 0 red, 1 blue, 2 purple, 3 neutral */
 void draw_site_label(int y, int center_x, int clip_left, int clip_width, const char *label, int color, bool focused);
 
