@@ -2,11 +2,85 @@
 
 ## Hiện tại
 
-- **Phase:** 2 — Network Core (đang triển khai; xem mục "Phase 2" bên dưới). Phase 1 đã được người dùng nghiệm thu giao diện và có Git checkpoint.
-- **Phase 1:** Battlefield Terminal UI Prototype.
-- **Trạng thái:** Đã có renderer **Sixel pixel thật** (framebuffer RGB → Sixel) làm backend chính, Half Block giữ làm fallback. Đã kiểm chứng bằng ảnh chụp cửa sổ Windows Terminal 1.25 thật (xem mục "Final Graphics Refinement" bên dưới). Chờ người dùng nghiệm thu giao diện.
-- **Mã nguồn game/network:** Chưa có. UI dùng mock data, không kết nối server.
-- **Git:** Phase 0 checkpoint là `f2d9d2f`. Phase 1 chưa commit theo yêu cầu.
+- **Phase:** 2 — Network Core: **hoàn thành, đã nghiệm thu sau review cuối** (xem "Nghiệm thu Phase 2"). Phase 3 chưa bắt đầu.
+- **Phase 1:** Battlefield Terminal UI (Sixel + Half Block) đã nghiệm thu, commit `105c2b5` (tag `phase1-checkpoint`).
+- **Mã nguồn game:** Chưa có. UI vẫn dùng mock data và không kết nối server; network demo (`cq_client`) độc lập với UI.
+- **Git:** Phase 2 được commit với message "Complete Phase 2: TCP network core and concurrent match workers" (hash trong báo cáo cuối phiên làm việc và `git log`).
+
+## Phase 2 — Network Core (2026-12-07)
+
+Thiết kế và ánh xạ kỹ thuật → mã: `NETWORK_DESIGN.md`; giao thức: `PROTOCOL.md`.
+
+| Mục | Trạng thái | Bằng chứng |
+| --- | --- | --- |
+| 2.1 TCP foundation | Xong | `cq_listen_tcp`, `cq_connect_start`; test `connect_failure…`, `single_client_basic` |
+| 2.2 Protocol v1 | Xong | `protocol.c`; `test_protocol` (375 check) |
+| 2.3 `poll` đa client, backpressure | Xong | `worker.c`; test `slow_client…`, `backpressure…` |
+| 2.4 fork Match Worker, SIGCHLD, SCM_RIGHTS | Xong | `supervisor.c`, `ipc.c`; test `many_clients…`, `worker_crash…` |
+| 2.5 pthread logger | Xong | `logger.c`; `test_logger` (7 check), chạy dưới TSan |
+| 2.6 Advanced I/O | Xong (không dùng `readv`, lý do trong `NETWORK_DESIGN.md` §7) | `netbuf.c`, `netutil.c` |
+| 2.7 Lifecycle/timeout/shutdown | Xong | test `graceful_shutdown`, `handshake_and_idle_timeouts`, `connection_churn…` |
+| 2.8 Network client module + demo | Xong | `netclient.c`, `build/cq_client` |
+| 2.9 Kiểm thử | Xong | bảng dưới |
+
+**Kết quả kiểm thử thực tế** (WSL Ubuntu, GCC, `-Wall -Wextra -Wpedantic -Werror`, chạy lại sau review cuối ngày 2026-12-07):
+
+| Lệnh | Kết quả |
+| --- | --- |
+| `make test-network` | protocol 379/379 check, logger 7/7, network 163/163 (11 test tích hợp) — 0 lỗi |
+| `make test-asan` (ASan + UBSan + LSan cho cả supervisor và worker) | 379 + 7 + 163 check, 0 lỗi; với `ASAN_OPTIONS=log_path=…` mọi tiến trình server/worker không sinh file báo cáo nào |
+| `make test-tsan` (logger và server dưới TSan) | 7 + 163 check, 0 lỗi, không cảnh báo |
+| `make all` | build sạch (`ui-demo`, `server`, `client`, `stress`) |
+
+Số liệu từ test tích hợp: zombie dài nhất tồn tại 7 ms trước khi được reap; client chậm bị làm ngập 8444 KB không đọc trong khi client khác vẫn có RTT tệ nhất 1 ms; 60/60 echo lớn trả về đúng thứ tự dưới backpressure; sau 360 kết nối số fd không đổi (supervisor 9→9, worker 8→8); SIGTERM và SIGINT đều làm server thoát mã 0.
+
+**Stress thực tế** (`build/cq_stress`, localhost, 200 vòng ECHO 256 B mỗi client, một lần chạy mỗi mức, chạy lại sau các sửa review; `--per-worker 64`):
+
+| Client | Kết nối OK / lỗi | ECHO đúng | Throughput | Latency p50 / p95 / p99 / max (ms) | Tiến trình server (đỉnh) | CPU server | RSS đỉnh |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 10 | 10/10, 0 lỗi | 2000/2000 | 112 606 echo/s | 0,038 / 0,165 / 0,215 / 0,669 | 2 | 0,01 s | 3,6 MB |
+| 50 | 50/50, 0 lỗi | 10000/10000 | 145 294 echo/s | 0,153 / 0,597 / 1,239 / 2,397 | 2 | 0,05 s | 3,8 MB |
+| 100 | 100/100, 0 lỗi | 20000/20000 | 189 059 echo/s | 0,206 / 0,724 / 1,449 / 2,026 | 3 | 0,10 s | 5,7 MB |
+
+Server thoát mã 0 sau SIGTERM ở cả ba lần. Mỗi lần chạy chỉ ~0,02–0,11 s nên số đo là chỉ dấu, không phải benchmark ổn định (chạy trước review cho số hơi khác: 93 791 / 169 742 / 330 196 echo/s — dao động giữa các lần chạy là bình thường); **chưa chạy** mức trên 100 client hay chạy kéo dài.
+
+**Lỗi đã gặp và sửa trong Phase 2 (trước review):** `match_id` bắt đầu từ 0 (nay từ 1); worker thừa kế fd client đang chuyển giao nên `close()` không gửi FIN (nay đóng trong con); race `delay_us` của logger (đọc dưới mutex); vài lỗi logic ở chính test (đã sửa test, không nới server).
+
+**Giới hạn đã biết:** xem `NETWORK_DESIGN.md` §11 (IPv4, bộ đếm client có độ trễ, LSan không áp dụng cho worker thoát bằng `_exit`, chưa mã hóa/xác thực). Chưa có lobby, đăng nhập, luật chơi, reconnect hay chuyển client giữa worker. UI chưa nối với `netclient`.
+
+**Chạy:** `make server client stress`; `build/cq_server --port 5555`; `build/cq_client --port 5555 --name alice`; `make test-network`. Hướng dẫn demo: `NETWORK_DESIGN.md` §10.
+
+## Nghiệm thu Phase 2 (review cuối, 2026-12-07)
+
+Review đọc toàn bộ `supervisor.c`, `worker.c`, `ipc.c`, `netbuf.c`, `logger.c`, `netutil.c` và đối chiếu với kết quả test.
+
+**Sửa trong review** (đều chạy lại test liên quan):
+1. *Race sau fork:* worker thừa kế `g_sig_wr` của supervisor (trỏ tới đầu ghi self-pipe mà con đã đóng); tín hiệu tới trước khi `worker_run` đặt lại sẽ ghi 1 byte vào fd bất kỳ mang số đó. Con nay đặt `g_sig_wr = -1` ngay sau fork. Cửa sổ chỉ vài micro giây, chưa tái hiện được trong test; sửa theo review mã.
+2. *Backpressure resume:* `conn_flush` chỉ resume một lần; nếu lần resume làm hàng đợi đầy lại rồi flush hết ngay thì client không còn sự kiện poll để tiếp tục. Tính toán cho thấy chưa kích hoạt được với giao thức hiện tại (dữ liệu còn trong `InBuf` ≤ 64 KiB < ngưỡng HIGH 128 KiB), nên đây là hardening, không phải lỗi đã tái hiện; nay là vòng lặp.
+3. *Đo leak của worker:* worker thoát bằng `_exit` nên LeakSanitizer bỏ qua. Bản build sanitizer nay dùng `exit`, và child giải phóng các bản sao heap của supervisor (nếu không LSan báo nhầm). Canary (cố ý rò 777 byte trong worker) được LSan bắt; bản thật không có báo cáo.
+4. *Test mới:* `test_inbuf_fill_retries_on_eintr` (24 SIGALRM ngắt `read` đang chặn, frame vẫn nhận đúng).
+
+**Đối chiếu tiêu chí**
+
+| Tiêu chí | Kết quả | Bằng chứng |
+| --- | --- | --- |
+| Quyền sở hữu fd Supervisor/Worker | Đạt | Supervisor đóng bản sao sau `sendmsg`; con đóng listener, self-pipe, ctl của worker khác và client đang chuyển giao; test `connection_churn…` fd không đổi (9→9, 8→8) |
+| SCM_RIGHTS an toàn | Đạt | Một fd mỗi gói SEQPACKET, `MSG_CMSG_CLOEXEC`, kiểm `cmsg_len`, đóng fd nếu gói sai kích thước; chưa kiểm `MSG_CTRUNC` (chỉ gửi đúng 1 fd) |
+| Fork trước khi tạo thread | Đạt | Supervisor không tạo thread; logger tạo trong `worker_run` sau fork (đọc mã) |
+| Thu hồi worker, không zombie | Đạt | `waitpid(-1, WNOHANG)` lặp; test: zombie dài nhất 7 ms; `ps` sau SIGKILL worker: 0 zombie |
+| partial writev, frame phân mảnh/gộp | Đạt | `test_outq_partial_writev`, `test_fragmented_and_coalesced_frames` (từng byte, cắt giữa header/payload, 50 frame một `send`) |
+| EINTR | Đạt một phần | Test thật cho `inbuf_fill`; `writev`/`sendmsg`/`accept4` chỉ qua đọc mã |
+| EAGAIN, SIGPIPE | Đạt | test client chậm/backpressure; `test_outq_cap_and_epipe`; `SIGPIPE` bị bỏ qua + `MSG_NOSIGNAL` |
+| Client chậm không chặn client khác | Đạt | client chậm 8444 KB chưa đọc, client khác RTT tệ nhất 1 ms |
+| Log queue có giới hạn, shutdown an toàn | Đạt | ring 1024 dòng; 2000 lời gọi vào sink 20 ms/dòng hoàn thành 0 ms; join xả hết hàng đợi; TSan sạch |
+| Không leak/race/fd leak | Đạt trong phạm vi test | ASan/UBSan/LSan (cả worker), TSan, đếm fd |
+| ≥2 Match Worker độc lập | Đạt | test phân phối 4 worker; demo: 2 client ở `--per-worker 1` nhận `match=1` và `match=2` với `worker_pid` khác nhau |
+| Một Worker chết không sập Supervisor/Worker khác | Đạt | `test_worker_crash_is_isolated`; chạy tay: SIGKILL worker 1, worker 2 và supervisor vẫn sống, client mới vẫn được phục vụ, client của worker bị giết nhận `[closed]` |
+| Supervisor chết → worker | Quan sát thêm | `kill -9` supervisor: cả hai worker tự thoát (EOF trên control socket → shutdown), không còn tiến trình `cq_server` |
+| Stress 10/50/100 | Đạt | bảng trên: 100% kết nối và ECHO đúng, 0 lỗi |
+| Hồi quy Phase 1 | Đạt | mã `src/ui`, assets, header UI không đổi so với `105c2b5`; `make -B ui-demo` sạch; pty 160×48: Sixel (ảnh DCS, `backend=sixel`) và Half Block (`--renderer=halfblock`, 0 ảnh DCS) đều vẽ BATTLEFIELD + LEADERBOARD, nhận phím di chuyển và Enter (mở chat), ESC đóng popup rồi thoát mã 0 và khôi phục màn hình. Chưa chạy lại trên Windows Terminal thật vì Phase 2 không đụng tới UI |
+
+**Giới hạn còn tồn tại:** xem `NETWORK_DESIGN.md` §11, cộng: mức tải >100 client và chạy dài chưa đo; stress chỉ ECHO 256 B; `EINTR` của `writev`/`sendmsg`/`accept4` chưa có test riêng; chưa mã hóa/xác thực; chưa lobby/reconnect/game.
 
 ## Phase 0
 

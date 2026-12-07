@@ -1,6 +1,7 @@
-# Conquest — Battlefield UI Demo
+# Conquest
 
-Phase 1 is a runnable ncursesw Battlefield mock. It has no server connection or game engine; locations, teams, resources, and actions use mock data.
+- **Phase 1** — runnable ncursesw Battlefield UI mock (`make ui-demo`); mock data only.
+- **Phase 2** — network core: TCP server with fork-based Match Workers, framed protocol, `poll`, async logger, and a demo client (see [Network core](#network-core-phase-2)). The UI is not yet connected to it.
 
 ## Build and run (WSL Ubuntu)
 
@@ -73,3 +74,19 @@ Current preview captures:
 - Castle context panel: [`build/conquest-c1-context-preview.png`](build/conquest-c1-context-preview.png)
 - 100×30 pseudo-terminal: [`build/conquest-100x30-preview.png`](build/conquest-100x30-preview.png)
 - Compact 80×24 pseudo-terminal: [`build/conquest-80x24-preview.png`](build/conquest-80x24-preview.png)
+
+## Network core (Phase 2)
+
+Linux/WSL only (POSIX sockets, `poll`, `fork`, `pthread`). No extra libraries beyond `build-essential`.
+
+```sh
+make server client stress          # build/cq_server, build/cq_client, build/cq_stress
+build/cq_server --port 5555 --per-worker 2 --log-dir build/logs
+build/cq_client --port 5555 --name alice    # commands: ping | echo <text> | quit
+make test-network                  # protocol + logger unit tests and server integration tests
+make test-asan                     # same under AddressSanitizer + UBSan
+make test-tsan                     # logger and server under ThreadSanitizer
+build/cq_stress --port 5555 --clients 100 --rounds 200 --server-pid <pid>
+```
+
+Server options: `--bind --port --max-clients --max-workers --per-worker --handshake-ms --idle-ms --stall-ms --worker-idle-ms --shutdown-ms --log-dir`. Stop with Ctrl-C or SIGTERM (graceful). Protocol: [`docs/PROTOCOL.md`](docs/PROTOCOL.md); design, technique-to-code map and demo guide: [`docs/NETWORK_DESIGN.md`](docs/NETWORK_DESIGN.md); measured results: [`docs/STATUS.md`](docs/STATUS.md).

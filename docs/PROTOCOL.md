@@ -1,4 +1,42 @@
-# Giao thức TCP đề xuất (bản thiết kế Phase 0)
+# Giao thức TCP
+
+## Phase 2: giao thức v1 đã cài đặt
+
+Mã nguồn: `include/conquest/protocol.h`, `src/common/protocol.c`; mọi hằng số ở `include/conquest/net_config.h`. Đây là lớp truyền tải; chưa có message đăng nhập/lobby/game (các message ở bảng "dự kiến" bên dưới vẫn là thiết kế, chưa cài).
+
+**Header cố định 12 byte, big-endian, không gửi struct C:**
+
+| Offset | Kích thước | Trường |
+| --- | --- | --- |
+| 0 | u16 | `magic` = `0x4351` ("CQ") |
+| 2 | u8 | `version` = 1 |
+| 3 | u8 | `type` |
+| 4 | u32 | `request_id` (phản hồi lặp lại ID của yêu cầu; 0 cho tin server chủ động) |
+| 8 | u32 | `payload_length`, tối đa 65536 |
+
+**Message v1**
+
+| Type | Tên | Hướng | Payload |
+| --- | --- | --- | --- |
+| 1 | `HELLO` | C→S | Tên UTF-8 1–32 byte, không ký tự điều khiển. Chỉ hợp lệ một lần, là frame đầu tiên |
+| 2 | `WELCOME` | S→C | 12 byte: u32 `session`, u32 `match_id`, u32 `worker_pid` |
+| 3 | `PING` | C→S | Đúng 8 byte token tùy ý (client dùng để đo RTT) |
+| 4 | `PONG` | S→C | Đúng 8 byte token của PING, cùng `request_id` |
+| 5 | `ECHO` | C↔S | 0–65536 byte tùy ý; server trả đúng nội dung |
+| 6 | `ERROR` | S→C | u16 mã lỗi + văn bản UTF-8 ngắn (≤ `CQ_ERROR_TEXT_MAX`) |
+| 7 | `DISCONNECT` | C↔S | Lý do UTF-8 tùy chọn (ngắn, `CQ_DISCONNECT_MAX`); sau đó đóng kết nối |
+
+**Mã lỗi:** 1 `BAD_FRAME`, 2 `UNSUPPORTED_VERSION`, 3 `BAD_TYPE`, 4 `TOO_LARGE`, 5 `BAD_PAYLOAD`, 6 `BAD_STATE` (ví dụ PING trước HELLO, HELLO hai lần), 7 `TIMEOUT`, 8 `SERVER_FULL`, 9 `SLOW_CLIENT`, 10 `SHUTDOWN`.
+
+**Quy tắc kiểm tra (nhận):** header được kiểm tra sớm: sai `magic` bị loại sau 1–2 byte đầu, `payload_length` vượt giới hạn bị loại ngay mà không chờ payload; `version`/`type` lạ bị loại; payload được kiểm tra theo từng type (`cq_payload_valid`). Lỗi giao thức → server gửi `ERROR` (nếu còn gửi được) rồi đóng kết nối, vì luồng byte không còn đồng bộ. Client gửi `WELCOME`/`ERROR` hoặc type sai trạng thái → `BAD_STATE`.
+
+**Luồng:** `connect` → `HELLO` → `WELCOME` → `PING`/`ECHO`... → `DISCONNECT` hoặc đóng socket. Xem `NETWORK_DESIGN.md` cho phần phân phối client sang worker, timeout, backpressure.
+
+**Chưa có / chưa quyết:** nén, mã hóa, thương lượng phiên bản (server từ chối version khác 1), tiếp tục phiên sau reconnect.
+
+---
+
+# Thiết kế các message tương lai (bản Phase 0)
 
 ## Quy tắc truyền tải
 

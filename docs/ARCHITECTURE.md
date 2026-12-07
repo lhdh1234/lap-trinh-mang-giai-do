@@ -7,6 +7,15 @@
 - Dùng một cấu hình luật chung cho chu kỳ, thời lượng, số mỏ/lâu đài, sản lượng, vật phẩm; tránh định nghĩa trùng ở UI và game logic. Server dùng các giá trị đó để xác thực.
 - Mọi thay đổi trạng thái trận được tuần tự hóa trong một vòng lặp sự kiện của tiến trình trận. Không để nhiều luồng cùng sửa trạng thái game.
 
+## Hiện trạng Phase 2 (đã cài đặt)
+
+Lớp network đã chạy được, chưa có game logic. Chi tiết: `NETWORK_DESIGN.md`, `PROTOCOL.md`.
+
+- **Bố cục thực tế:** `include/conquest/*.h`, `src/common/` (protocol, netbuf, netutil), `src/server/` (main, supervisor, worker, ipc, logger), `src/client/` (netclient + demo CLI), `src/ui/` (Phase 1), `tests/`. Khác sơ đồ dự kiến bên dưới ở tên thư mục, không khác ranh giới: `src/ui` không dùng header network.
+- **Tiến trình:** supervisor đơn luồng (accept → chọn worker → chuyển fd bằng `SCM_RIGHTS` → `close`), worker là tiến trình con `fork`, mỗi worker một vòng `poll` cho nhiều client và một thread logger. Supervisor không đọc dữ liệu client; handshake do worker xử lý.
+- **Khác biệt so với thiết kế Phase 0:** supervisor *không* tự validate kết nối đầu (để một socket chỉ có một tiến trình đọc); `readv` chưa dùng vì không có hai vùng đệm cần gom, chỉ `writev` được dùng.
+- Worker hiện là "mock match" trả lời HELLO/PING/ECHO; trạng thái trận và luật chơi thuộc Phase 4+.
+
 ## Cấu trúc thư mục dự kiến
 
 ```text
