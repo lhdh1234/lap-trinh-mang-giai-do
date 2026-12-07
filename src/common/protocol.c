@@ -44,7 +44,8 @@ bool cq_payload_valid(uint8_t type, const uint8_t *payload, size_t len) {
     case CQ_REGISTER:
     case CQ_LOGIN:      return len >= 2 && len <= 2 + LB_USER_MAX + LB_PASS_MAX;
     case CQ_LOGOUT: case CQ_LIST_ROOMS: case CQ_LEAVE_ROOM: case CQ_LEAVE_TEAM:
-    case CQ_READY: case CQ_NOT_READY: case CQ_START_MATCH: return len == 0;
+    case CQ_READY: case CQ_NOT_READY: return len == 0;
+    case CQ_START_MATCH: return len <= 1;                     /* 1 byte = cờ "start test" (chỉ có tác dụng với --dev-user) */
     case CQ_AUTH_OK:    return len >= 5 && len <= 5 + LB_USER_MAX;
     case CQ_OK:         return len == 1;
     case CQ_ROOM_LIST:  return len >= 2;

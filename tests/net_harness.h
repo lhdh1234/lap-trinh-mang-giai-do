@@ -223,7 +223,7 @@ static bool walk_to(Client *c, int tx, int ty) {
     while (x != tx || y != ty) {
         int nx = x, ny = y;
         if (x != tx) nx += tx > x ? 1 : -1; else ny += ty > y ? 1 : -1;
-        { int r_ = call(c, cl_move(c, nx, ny)); if (r_ != CQ_MOVE_RESULT) { printf("  walk_to: r=%d err=%s nc=%s closed=%d st=%d (%d,%d)->(%d,%d)\n", r_, c->error_text, c->nc.error, c->closed, (int)c->nc.state, x, y, nx, ny); return false; } }
+        if (call(c, cl_move(c, nx, ny)) != CQ_MOVE_RESULT) return false;
         x = nx; y = ny;
     }
     return true;

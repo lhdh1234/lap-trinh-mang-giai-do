@@ -2,7 +2,8 @@
 
 ## Hiện tại
 
-- **Phase:** 7 — Testing & Optimization: **đã chạy, chờ nghiệm thu** (mục "Phase 7" ngay dưới; nhánh `phase7-testing`, chưa commit). Phase 8 chưa bắt đầu. Phase 6 được lưu ở commit WIP `e56d6c1` (nhánh `checkpoint/phase6-unaccepted`, chưa nghiệm thu).
+- **Phase:** 8 — Final Delivery: **đã chuẩn bị bàn giao, chờ nghiệm thu cuối** (mục "Phase 8" ngay dưới; nhánh `phase8-delivery`, chưa commit; chưa tạo tag `v1.0.0`, chưa push). Phase 7 lưu ở commit WIP `04c0581` (`checkpoint/phase7-unaccepted`). Phase 3–7 **chưa được người dùng nghiệm thu chính thức**.
+- (trước đó) Phase 7 — Testing & Optimization: **đã chạy, chờ nghiệm thu** (mục "Phase 7" ngay dưới; nhánh `phase7-testing`, chưa commit). Phase 8 chưa bắt đầu. Phase 6 được lưu ở commit WIP `e56d6c1` (nhánh `checkpoint/phase6-unaccepted`, chưa nghiệm thu).
 - (trước đó) Phase 6 — Multiplayer Synchronization: **đã cài đặt và kiểm thử, chờ nghiệm thu** (mục "Phase 6" ngay dưới; nhánh `phase6-multiplayer`, **chưa commit**). Phase 7 chưa bắt đầu. Phase 3/4/5 vẫn **chưa được nghiệm thu**; Sixel trên Windows Terminal thật **chưa kiểm tra**.
 - (trước đó) Phase 5 — Castle & Combat: **đã cài đặt và kiểm thử, chờ nghiệm thu** (mục "Phase 5" ngay dưới). Phase 6 chưa bắt đầu. Phase 4 (Game Engine) vẫn chờ nghiệm thu như trước.
 - **Checkpoint Git:** Phase 3 + Phase 4 (chưa nghiệm thu) được lưu ở commit `92c6005` trên nhánh `checkpoint/phase3-4-unaccepted`; nhánh làm việc hiện tại `phase5-castle-combat`. Mã Phase 5 **chưa commit** (chờ nghiệm thu).
@@ -10,6 +11,13 @@
 - **Phase 2:** Network Core đã nghiệm thu, commit `7291aea`. **Phase 1:** Battlefield UI nghiệm thu, commit `105c2b5`.
 - **Git:** mã Phase 3 và Phase 4 **chưa commit** (chờ nghiệm thu); `.vscode/` không được commit.
 - **Client thật** (`make term`) chơi được vòng khai thác; `make ui-demo` vẫn là mock độc lập.
+
+## Phase 8 — Final Delivery (2026-12-08)
+- **Tài liệu mới:** `USER_GUIDE.md`, `TECHNICAL_OVERVIEW.md` (kiến trúc, 12 kỹ thuật mạng + file/hàm, sơ đồ Mermaid), `PROJECT_REPORT.md` (không có thông tin sinh viên/giảng viên/trường — chưa được cung cấp), `DEMO_GUIDE.md`, `DEFENSE_QA.md` (30 câu), `TRACEABILITY.md`; README có mục hướng dẫn nhanh + troubleshooting.
+- **Thay đổi mã:** không đổi mã server/client/UI/gameplay. Chỉ: xóa dòng debug trong `tests/net_harness.h`, thêm `make test-all`, `.gitignore` (`.vscode/`, `*.zip`, `/dist/`).
+- **Kiểm thử cuối:** `make clean && make all` sạch (không warning, `-Werror`); `make test-all` EXIT=0 (network 163, lobby 130+35+204, game, combat 120, multiplayer 248, security 62, hires 49 — 0 lỗi); `tools/ui_multiplayer_smoke.sh` PASS ở cây nguồn và ở **bản giải nén từ ZIP** (sau `tools/fetch_deps.sh`); `build/ui_demo` build được. Không chạy lại sanitizer/stress vì mã sản phẩm không đổi từ Phase 6/7.
+- **Source release:** `dist/conquest-v1.0.0-src.zip` (199 file: mã, header, Makefile, assets + ngân hàng 100 câu, tests, tools, tài liệu; không có `build/`, `data/`, `.deps/`, `.vscode/`, DB, log). Bản giải nén từ ZIP build và chạy smoke được. ZIP bị `.gitignore` bỏ qua (không commit).
+- **Chưa đạt / cần xác nhận:** xem cuối `TRACEABILITY.md` — luật mở #1–#12 (chính sách demo), Sixel trên Windows Terminal thật, chưa chạy thật trận 4 giờ, không TLS, không reconnect, Phase 3–7 chưa nghiệm thu.
 
 ## Phase 7 — Testing & Optimization (2026-12-08)
 - **Không có thay đổi mã server/client**: chỉ thêm `tests/test_security.c` + target `make test-security[-asan]`. Vì mã sản phẩm không đổi từ lúc chạy Phase 6, **tái sử dụng** bằng chứng Phase 6 (test-multiplayer/game/combat/lobby/network, ASan/TSan, test-hires, stress gameplay 9/45/99 client — không đo lại vì không có dấu hiệu nghẽn).

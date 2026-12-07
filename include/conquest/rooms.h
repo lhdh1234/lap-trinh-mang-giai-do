@@ -49,6 +49,8 @@ void rooms_mark_in_game(Room *room, uint32_t match_id);                      /* 
 bool rooms_remove_session(Room *room, uint32_t session);                     /* in-game member gone; true if found */
 
 int rooms_team_count(const Room *room, int team);
+/* Chỉ dành cho --dev-user: như rooms_check_start nhưng tự xếp người chưa có đội và coi mọi người đã Ready, không đòi đủ số đội. */
+RoomErr rooms_force_start(Rooms *r, uint32_t user_id, Room **out);
 void room_to_state(const Room *room, LbRoomState *out);
 int rooms_list(Rooms *r, LbRoomInfo *out, int max);
 const char *room_err_text(RoomErr e);

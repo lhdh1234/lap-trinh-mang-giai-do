@@ -147,6 +147,22 @@ RoomErr rooms_check_start(Rooms *r, uint32_t user_id, Room **out) {
     return RE_OK;
 }
 
+RoomErr rooms_force_start(Rooms *r, uint32_t user_id, Room **out) {
+    Room *room = rooms_of_user(r, user_id, NULL);
+    if (!room) return RE_NOT_IN_ROOM;
+    if (room->host_user != user_id) return RE_NOT_HOST;
+    if (room->state != LB_ROOM_WAITING) return RE_BAD_STATE;
+    for (int i = 0; i < room->n; i++) {
+        if (room->m[i].mem.team == 0) {
+            for (int t = 1; t <= LB_TEAMS; t++) if (rooms_team_count(room, t) < LB_TEAM_SIZE) { room->m[i].mem.team = (uint8_t)t; break; }
+            if (room->m[i].mem.team == 0) return RE_START_UNASSIGNED;
+        }
+        room->m[i].mem.ready = 1;
+    }
+    if (out) *out = room;
+    return RE_OK;
+}
+
 void rooms_begin_start(Room *room) { room->state = LB_ROOM_STARTING; }
 void rooms_rollback_start(Room *room) {
     room->state = LB_ROOM_WAITING;

@@ -1,5 +1,46 @@
 # Conquest
 
+## Hướng dẫn nhanh (bản bàn giao Phase 8)
+
+**Môi trường:** Linux hoặc WSL Ubuntu, GCC (C11), `make`; terminal UTF-8 256 màu (≥ 100×30). Windows: chạy trong WSL.
+
+**Cài dependency** (thực tế dùng): `build-essential`, `libncurses-dev` (ncursesw), `libpng-dev` (nạp sprite), `libsqlite3-dev` (tài khoản), `libsodium-dev` (Argon2id), tùy chọn `tmux` (smoke test UI), `strace`/`psmisc` (demo).
+```sh
+sudo apt update
+sudo apt install build-essential libncurses-dev libpng-dev libsqlite3-dev libsodium-dev tmux
+```
+Không có root: `tools/fetch_deps.sh` tải header SQLite/libsodium vào `./.deps` (thư viện `.so` vẫn phải có trên máy).
+
+**Build:** `make clean && make all` → `build/cq_server`, `build/cq_term` (client thật), `build/ui_demo` (UI mock ngoại tuyến), `build/cq_client`, `build/cq_stress`.
+
+**Chạy server** (cấu hình **chính thức**: trận 4 giờ, tick 30 s):
+```sh
+build/cq_server --port 5555                 # chỉ nghe 127.0.0.1
+build/cq_server --port 5555 --bind 0.0.0.0  # cho máy khác trong LAN (mở firewall port này)
+```
+**Demo nhanh** (rút gọn thời gian, *không phải* luật chính thức): `build/cq_server --port 5555 --tick-ms 2000 --match-ms 1200000`.
+
+**Chạy client** (mỗi người chơi một terminal; máy khác dùng IP của server):
+```sh
+build/cq_term --host 127.0.0.1 --port 5555 [--renderer=auto|sixel|halfblock] [--debug]
+```
+`auto` dùng Sixel nếu terminal hỗ trợ, nếu không dùng Half Block (`--renderer=halfblock` để ép). **Offline UI demo:** `build/ui_demo` (chạy từ thư mục gốc để nạp `assets/sprites`).
+
+**Test:** `make test-all` (network, lobby, game, combat, multiplayer, security, hires; vài phút); sanitizer: `make test-asan test-combat-asan test-multiplayer-asan test-security-asan`, TSan: `make test-tsan test-combat-tsan test-multiplayer-tsan`; tải gameplay: `make stress-game`; UI smoke (cần tmux): `tools/ui_combat_smoke.sh`, `tools/ui_multiplayer_smoke.sh`.
+
+**Troubleshooting**
+- `fatal error: sodium.h`/`sqlite3.h`: cài `libsodium-dev libsqlite3-dev` hoặc chạy `tools/fetch_deps.sh`.
+- Client báo không kết nối: kiểm tra server đang chạy, đúng `--port`, và `--bind 0.0.0.0` nếu khác máy; `ss -tlnp | grep 5555`.
+- `bind: Address already in use`: đổi `--port` hoặc dừng server cũ.
+- "too many attempts": giới hạn đăng ký 20 lần/phút/IP — chờ hoặc khởi động server với `--register-limit N`.
+- Hình Battlefield lỗi/chậm: thử `--renderer=halfblock`; terminal nhỏ hơn 100×30 sẽ thu gọn bố cục.
+- Reset tài khoản: xóa `data/conquest.db`.
+- Chưa có TLS: chỉ dùng tài khoản thử trên localhost/LAN tin cậy.
+
+**Tài liệu:** [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md) (cách chơi, phím), [`docs/TECHNICAL_OVERVIEW.md`](docs/TECHNICAL_OVERVIEW.md) (kiến trúc + kỹ thuật mạng), [`docs/DEMO_GUIDE.md`](docs/DEMO_GUIDE.md), [`docs/DEFENSE_QA.md`](docs/DEFENSE_QA.md), [`docs/PROJECT_REPORT.md`](docs/PROJECT_REPORT.md), [`docs/TRACEABILITY.md`](docs/TRACEABILITY.md), [`docs/STATUS.md`](docs/STATUS.md) (trạng thái và kết quả test). Phần dưới là ghi chú chi tiết theo từng phase (tiếng Anh/Việt).
+
+---
+
 - **Phase 1** — runnable ncursesw Battlefield UI mock (`make ui-demo`); mock data only.
 - **Phase 2** — network core: TCP server with fork-based Match Workers, framed protocol, `poll`, async logger, and a demo client (see [Network core](#network-core-phase-2)).
 - **Phase 3** — accounts, lobby, rooms, teams, Ready/Start and the hand-off of a whole room to one Match Worker, with a real networked Terminal UI (`make term`). See [Authentication & Lobby](#authentication--lobby-phase-3) for the step-by-step multi-player demo.

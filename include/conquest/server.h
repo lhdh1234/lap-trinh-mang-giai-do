@@ -19,6 +19,7 @@ typedef struct {
     int handshake_ms, idle_ms, stall_ms, worker_idle_ms, shutdown_ms;
     char log_dir[256];             /* per-worker log files; empty = stderr */
     ServerMode mode;
+    char dev_user[24];             /* tên tài khoản được phép "Start (test)" bỏ qua điều kiện đủ người; rỗng = tắt (mặc định) */
     char db_path[256];             /* accounts database (MODE_LOBBY) */
     bool pw_fast;                  /* minimum Argon2id cost: TESTS ONLY */
     int auth_fail_limit, auth_window_ms, auth_block_ms, register_limit;

@@ -336,6 +336,7 @@ uint32_t cl_join_team(Client *c, int team) { uint8_t t = (uint8_t)team; return s
 uint32_t cl_leave_team(Client *c) { return send_type(c, CQ_LEAVE_TEAM, NULL, 0); }
 uint32_t cl_ready(Client *c, bool ready) { return send_type(c, ready ? CQ_READY : CQ_NOT_READY, NULL, 0); }
 uint32_t cl_start_match(Client *c) { return send_type(c, CQ_START_MATCH, NULL, 0); }
+uint32_t cl_start_match_test(Client *c) { static const uint8_t f = 1; return send_type(c, CQ_START_MATCH, &f, 1); }
 
 uint32_t cl_move(Client *c, int x, int y) {
     uint8_t b[8];

@@ -62,6 +62,7 @@ int main(int argc, char **argv) {
         }
         else if (!strcmp(a, "--db")) snprintf(cfg.db_path, sizeof(cfg.db_path), "%s", v);
         else if (!strcmp(a, "--auth-fail-limit")) cfg.auth_fail_limit = parse_int(v, 1, 1000000, a);
+        else if (!strcmp(a, "--dev-user")) snprintf(cfg.dev_user, sizeof(cfg.dev_user), "%s", v);
         else if (!strcmp(a, "--register-limit")) cfg.register_limit = parse_int(v, 1, 1000000, a);
         else if (!strcmp(a, "--auth-window-ms")) cfg.auth_window_ms = parse_int(v, 1, 86400000, a);
         else if (!strcmp(a, "--auth-block-ms")) cfg.auth_block_ms = parse_int(v, 1, 86400000, a);

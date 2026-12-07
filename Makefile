@@ -222,3 +222,7 @@ test-security-asan:
 	$(CC) $(NETFLAGS) tests/test_security.c src/server/qbank.c src/client/client_model.c src/client/netclient.c $(COMMON) -o $(BUILD)/test_security
 	CQ_SERVER_BIN=$(BUILD)/asan/cq_server $(BUILD)/test_security
 .PHONY: test-security test-security-asan
+
+# Toàn bộ test tự động không dùng sanitizer (bản sanitizer: các target *-asan / *-tsan). Mất vài phút.
+test-all: test-network test-lobby test-game test-combat test-multiplayer test-security test-hires
+.PHONY: test-all

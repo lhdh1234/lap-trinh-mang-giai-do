@@ -98,6 +98,7 @@ uint32_t cl_join_team(Client *c, int team);
 uint32_t cl_leave_team(Client *c);
 uint32_t cl_ready(Client *c, bool ready);
 uint32_t cl_start_match(Client *c);
+uint32_t cl_start_match_test(Client *c);   /* chỉ có tác dụng nếu server chạy --dev-user <tên bạn> */
 /* Game: vị trí đích do client đề xuất, server kiểm tra. res: 0 gỗ, 1 đá, 2 sắt. choice: 0..3. */
 uint32_t cl_move(Client *c, int x, int y);
 uint32_t cl_interact(Client *c, int res);

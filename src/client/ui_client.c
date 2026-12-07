@@ -335,7 +335,8 @@ static void draw_room(App *a, int rows, int cols) {
     draw_text(y, bx + 2, info, C_WHITE);
     if (host) draw_text(y + 1, bx + 2, "Start needs: 2+ teams, everyone has a team and is Ready (host too).", C_MUTED);
     else draw_text(y + 1, bx + 2, "Only the host can start the match.", C_MUTED);
-    footer(rows, host ? "[T] Team   [R] Ready/Not ready   [Enter] START MATCH   [L/Esc] Leave room" : "[T] Team   [R] Ready/Not ready   [L/Esc] Leave room");
+    if (!strcmp(a->cl.username, "lhdh")) draw_text(y + 2, bx + 2, "[F] Test start: vao tran ngay, khong can du nguoi (server can --dev-user lhdh)", C_MUTED);
+    footer(rows, host ? "[T] Team   [R] Ready   [Enter] START MATCH   [L/Esc] Leave" : "[T] Team   [R] Ready/Not ready   [L/Esc] Leave room");
 }
 
 static void draw_teams(App *a, int rows, int cols) {
@@ -473,6 +474,7 @@ static void key_room(App *a, wint_t k) {
     if (k == L't' || k == L'T') { go(a, S_TEAMS); const LbMember *me = me_in_room(c); a->team_sel = me && me->team ? me->team - 1 : 0; }
     else if (k == L'r' || k == L'R') { const LbMember *me = me_in_room(c); send_cmd(a, cl_ready(c, !(me && me->ready)), "Updating ready state..."); }
     else if (k == L'l' || k == L'L' || is_back(k)) send_cmd(a, cl_leave_room(c), "Leaving room...");
+    else if ((k == L'f' || k == L'F') && !strcmp(c->username, "lhdh")) send_cmd(a, cl_start_match_test(c), "Starting test match...");
     else if (is_enter(k) || k == L'g' || k == L'G') {
         if (c->room.host_user != c->user_id) note(a, N_ERR, "Only the host can start the match.");
         else send_cmd(a, cl_start_match(c), "Starting match...");

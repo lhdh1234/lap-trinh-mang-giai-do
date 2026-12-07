@@ -263,10 +263,15 @@ static void rollback_start(Worker *w, Room *room, const char *why) {
     L(w)->dirty = true;
 }
 
-static void do_start(Worker *w, Conn *c, Session *s, uint32_t req) {
+static void do_start(Worker *w, Conn *c, Session *s, uint32_t req, bool test_start) {
     Lobby *l = L(w);
     Room *room = NULL;
-    RoomErr e = rooms_check_start(&l->rooms, s->user_id, &room);
+    RoomErr e;
+    if (test_start) {                                                     /* chỉ khi server chạy với --dev-user và đúng tên đó */
+        if (!w->cfg->dev_user[0] || strcmp(w->cfg->dev_user, s->name) != 0) { conn_reply_error(w, c, req, CQ_E_START_CONDITION, "test start is not enabled for this account"); return; }
+        e = rooms_force_start(&l->rooms, s->user_id, &room);
+        if (e == RE_OK) logger_log(w->lg, LOG_WARN, "room %u: TEST start by dev user '%s' (conditions bypassed)", room->id, s->name);
+    } else e = rooms_check_start(&l->rooms, s->user_id, &room);
     if (e != RE_OK) { conn_reply_error(w, c, req, map_room_err(e), room_err_text(e)); return; }
     rooms_begin_start(room);
     room->start_phase = PH_REQ;
@@ -451,7 +456,7 @@ static void on_frame(Worker *w, Conn *c, const CqHeader *h, const uint8_t *pl) {
     case CQ_LEAVE_TEAM: { RoomErr e2 = rooms_leave_team(&l->rooms, s->user_id, &room); finish_room_cmd(w, c, req, h->type, e2, room); return; }
     case CQ_READY: { RoomErr e2 = rooms_set_ready(&l->rooms, s->user_id, true, &room); finish_room_cmd(w, c, req, h->type, e2, room); return; }
     case CQ_NOT_READY: { RoomErr e2 = rooms_set_ready(&l->rooms, s->user_id, false, &room); finish_room_cmd(w, c, req, h->type, e2, room); return; }
-    case CQ_START_MATCH: do_start(w, c, s, req); return;
+    case CQ_START_MATCH: do_start(w, c, s, req, h->payload_len == 1 && pl[0] == 1); return;
     default: return;
     }
 }
