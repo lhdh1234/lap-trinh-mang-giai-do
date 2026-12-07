@@ -7,11 +7,31 @@
 
 /* Frame = 12-byte header + payload. All integers are big-endian (see docs/PROTOCOL.md).
  *   0  u16 magic (0x4351)   2 u8 version   3 u8 type   4 u32 request_id   8 u32 payload_length */
-typedef enum { CQ_HELLO = 1, CQ_WELCOME, CQ_PING, CQ_PONG, CQ_ECHO, CQ_ERROR, CQ_DISCONNECT, CQ_TYPE_MAX = CQ_DISCONNECT } CqType;
+/* Types 1-7: transport (Phase 2). Types 8-26: authentication, lobby, rooms, teams and match start (Phase 3);
+ * their payload layouts live in lobby_proto.h. */
+typedef enum {
+    CQ_HELLO = 1, CQ_WELCOME, CQ_PING, CQ_PONG, CQ_ECHO, CQ_ERROR, CQ_DISCONNECT,
+    CQ_REGISTER, CQ_LOGIN, CQ_LOGOUT, CQ_AUTH_OK, CQ_OK,
+    CQ_LIST_ROOMS, CQ_ROOM_LIST, CQ_CREATE_ROOM, CQ_JOIN_ROOM, CQ_LEAVE_ROOM, CQ_ROOM_STATE,
+    CQ_JOIN_TEAM, CQ_LEAVE_TEAM, CQ_READY, CQ_NOT_READY, CQ_START_MATCH,
+    CQ_MATCH_STARTED, CQ_MATCH_BOOTSTRAP, CQ_SERVER_EVENT,
+    /* Phase 4: Game Engine (payload: game_proto.h) */
+    CQ_GAME_SNAPSHOT, CQ_MOVE_REQUEST, CQ_MOVE_RESULT, CQ_PLAYER_MOVED, CQ_INTERACT_REQUEST, CQ_QUIZ_DATA,
+    CQ_QUIZ_ANSWER, CQ_QUIZ_RESULT, CQ_MINING_RIGHT_UPDATED, CQ_RESOURCE_UPDATED, CQ_MATCH_TIME_SYNC, CQ_MATCH_FINISHED,
+    CQ_TYPE_MAX = CQ_MATCH_FINISHED
+} CqType;
 
 typedef enum {
     CQ_E_BAD_FRAME = 1, CQ_E_UNSUPPORTED_VERSION, CQ_E_BAD_TYPE, CQ_E_TOO_LARGE, CQ_E_BAD_PAYLOAD,
-    CQ_E_BAD_STATE, CQ_E_TIMEOUT, CQ_E_SERVER_FULL, CQ_E_SLOW_CLIENT, CQ_E_SHUTDOWN
+    CQ_E_BAD_STATE, CQ_E_TIMEOUT, CQ_E_SERVER_FULL, CQ_E_SLOW_CLIENT, CQ_E_SHUTDOWN,
+    /* Phase 3: command errors. These do NOT close the connection (request_id = the failed request). */
+    CQ_E_NOT_AUTHENTICATED, CQ_E_ALREADY_AUTHENTICATED, CQ_E_AUTH_FAILED, CQ_E_USERNAME_TAKEN,
+    CQ_E_INVALID_INPUT, CQ_E_RATE_LIMITED, CQ_E_ALREADY_LOGGED_IN,
+    CQ_E_ROOM_NOT_FOUND, CQ_E_ROOM_FULL, CQ_E_ROOM_IN_GAME, CQ_E_ALREADY_IN_ROOM, CQ_E_NOT_IN_ROOM,
+    CQ_E_NOT_HOST, CQ_E_TEAM_FULL, CQ_E_INVALID_TEAM, CQ_E_START_CONDITION, CQ_E_NEED_TEAM,
+    CQ_E_ROOM_LIMIT, CQ_E_MATCH_FAILED, CQ_E_INTERNAL,
+    /* Phase 4: lỗi lệnh game (cũng không đóng kết nối) */
+    CQ_E_GAME_OVER, CQ_E_BAD_MOVE, CQ_E_NO_MINE, CQ_E_NO_QUIZ, CQ_E_HAVE_RIGHT, CQ_E_RIGHT_LIMIT
 } CqErrorCode;
 
 typedef struct { uint8_t version, type; uint32_t request_id, payload_len; } CqHeader;

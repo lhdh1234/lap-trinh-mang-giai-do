@@ -44,3 +44,25 @@ Chỉ triển khai Battlefield chạy được cùng các popup mock cần để
 ## Điều khiển mock
 
 WASD hoặc phím mũi tên di chuyển; `Q` mở Quiz khi đang ở mỏ; `F` mở Shop khi đang ở lâu đài; `B` mở Inventory; `Enter` mở Chat, gửi khi đang nhập; `Esc` đóng popup hoặc thoát Battlefield khi popup đã đóng. Các thao tác chỉ đổi UI/mock state, không quyết định nghiệp vụ game.
+
+## Phase 3: client thật nối server (`ui_client.c`)
+
+`make term` → `build/cq_term [--host IPv4] [--port N] [--renderer=…] [--debug]`. **`make ui-demo` giữ nguyên là bản mock độc lập, không dùng mạng**; hai chương trình phân biệt rõ: thanh đầu của client thật có chữ `REAL CLIENT server <host>:<port>` và `User: <tên>`, còn demo giữ header mock ("Match #003").
+
+**Màn hình:** Main Menu (Login / Register / Game Instructions / Quit, tranh lâu đài ASCII), Login, Register (mật khẩu hiển thị `*`), Lobby (bảng phòng thật: ID, tên, chủ phòng, người/sức chứa, Waiting / In Game; server đẩy cập nhật), Create Room, Waiting Room (thành viên, đội, Ready, dấu `*` chủ phòng; chỉ **chủ phòng** thấy `[Enter] START MATCH`), Team Selection (đội, số chỗ n/3, tên thành viên), Game Instructions, Battlefield.
+
+**Phím:** mũi tên/Enter/Esc; Menu `W/S`; Lobby `C` tạo, `R` làm mới, `Esc/L` đăng xuất; Phòng `T` đội, `R` Ready, `Enter` start, `L/Esc` rời; Đội `1–3` vào, `0/X` bỏ đội; Battlefield như mock, `Esc` rời trận (đóng kết nối, về Menu).
+
+**Không chặn:** vòng lặp `poll` stdin + socket (50 ms); `connect` non-blocking; mỗi yêu cầu có hạn chót `REQ_TIMEOUT_MS` = 10 s ("The server did not answer in time"); PING giữ kết nối mỗi 15 s (server idle timeout 60 s); server đóng/chết → về Main Menu với thông báo `Disconnected: …`, không treo. Trạng thái "đang kết nối / đang đăng nhập …" hiện ở dòng trạng thái; lỗi màu đỏ, thành công màu xanh.
+
+**Battlefield thật:** vào khi nhận `MATCH_STARTED` + `MATCH_BOOTSTRAP`; header hiển thị **Match #id, Player, Team do server cung cấp**; vị trí bắt đầu lấy từ bootstrap. Bảng xếp hạng/lâu đài/mỏ vẫn là dữ liệu mock (chưa có engine, Phase 4); dòng nhật ký nêu rõ. Sprite và renderer (Sixel/Half Block) **không đổi** ngoài: header có thể nhận chuỗi do server cấp (`UIState.real`), thêm `ui_init_colors`/`ui_reset_graphics` để các màn hình khác dùng chung màu và buộc vẽ lại ảnh Sixel khi quay lại Battlefield.
+
+## Phase 4: Battlefield dùng dữ liệu server
+
+`UIState.game` (kiểu `UIGame`, `ui.h`) trỏ tới bản dữ liệu mà `ui_client.c` dựng từ `client_model` mỗi khung hình; **NULL trong `make ui-demo`** nên bản mock không đổi (header vẫn "Match #003"). Renderer chỉ đọc `UIGame`, không có luật.
+
+- **Hiển thị thật:** vị trí mọi người chơi (hiệp sĩ mang màu đội, người khác vẽ cạnh mỏ nếu trùng ô); header Match #id / Player / Team và đồng hồ còn lại HH:MM:SS; Leaderboard 3 đội (G I S W thật, thứ tự `gp_rank`); panel mỏ có 3 dòng `[1] Gỗ / [2] Đá / [3] Sắt` kèm sản lượng và "đã có quyền / chưa có quyền" của đội mình; Match Log một dòng (sự kiện server mới nhất, đến mỏ, kết quả trả lời, kết thúc); lâu đài luôn trung lập.
+- **Quiz:** `Q` khi đứng ở mỏ → cửa sổ chọn loại (`1/2/3`) → `INTERACT_REQUEST` → cửa sổ câu hỏi tiếng Việt (UTF-8, tự xuống dòng theo code point, 4 phương án A–D) → `A–D` hoặc `1–4` → kết quả ghi vào Match Log. `Esc` đóng; khi cửa sổ mở thì không di chuyển được.
+- **Chưa triển khai (không đổi state, popup ghi rõ):** Shop (`F` chỉ mở ở lâu đài), Inventory (`B`: chỉ hiện tài nguyên đội thật, "Vật phẩm: chưa triển khai"), Chat (`Enter`), chiếm lâu đài/vàng/phòng thủ/combat (panel lâu đài ghi "chưa triển khai (Phase 5)").
+- **Không chặn:** mỗi lần chỉ một `MOVE_REQUEST` và một yêu cầu quiz chờ phản hồi (hạn chót 3 s / 5 s); bước bị server từ chối (tường, cooldown) im lặng, các lỗi khác hiện ở Match Log bằng tiếng Việt.
+- **Đồ họa:** sprite/layout/phím giữ nguyên Phase 1; Sixel và Half Block cùng đọc `UIGame` (`hires.c` và `renderer.c`); khóa "ảnh Sixel đã gửi" gồm `gen` (băm vị trí/đội/kết nối + trạng thái cửa sổ). Đường Sixel chưa được thử trên Windows Terminal thật trong Phase 4 (xem `STATUS.md`).

@@ -31,7 +31,7 @@ static Srv srv_start(const char *args) {
     snprintf(copy, sizeof(copy), "%s", args);
     char *argv[40];
     int n = 0;
-    argv[n++] = (char *)bin; argv[n++] = "--port"; argv[n++] = "0";
+    argv[n++] = (char *)bin; argv[n++] = "--port"; argv[n++] = "0"; argv[n++] = "--mode"; argv[n++] = "echo";   /* Phase 2 behaviour */
     for (char *t = strtok(copy, " "); t && n < 38; t = strtok(NULL, " ")) argv[n++] = t;
     argv[n] = NULL;
     int pfd[2];

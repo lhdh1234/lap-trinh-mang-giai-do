@@ -80,3 +80,65 @@ Tên trên là đề xuất thiết kế, không phải API đã đóng. Chi ti�
 ## Chưa xác định
 
 Cơ chế tài khoản, session/reconnect, lệnh lobby, visibility theo đội, schema câu hỏi, giới hạn chat, nhịp snapshot, mã hóa/trust boundary, và chính sách tương thích phiên bản. Chốt trong phase tương ứng trước khi đóng schema.
+
+---
+
+# Phase 3: thông điệp xác thực / lobby / phòng / trận (đã cài đặt)
+
+Cùng header 12 byte, cùng framing, `InBuf`, `OutQ` và `writev` như Phase 2; **không có giao thức thứ hai**. Payload nhị phân big-endian; `str` = u8 độ dài + byte (không NUL). Bố cục chính xác: chú thích đầu `include/conquest/lobby_proto.h`; kiểm tra kích thước tối thiểu theo type: `cq_payload_valid` trong `src/common/protocol.c`.
+
+| Type | Tên | Hướng | Payload | Phản hồi |
+| --- | --- | --- | --- | --- |
+| 8 | `REGISTER` | C→S | str user, str pass | `OK` hoặc `ERROR` |
+| 9 | `LOGIN` | C→S | str user, str pass | `AUTH_OK` hoặc `ERROR` |
+| 10 | `LOGOUT` | C→S | rỗng | `OK` |
+| 11 | `AUTH_OK` | S→C | u32 user_id, str username | — |
+| 12 | `OK` | S→C | u8 type của yêu cầu thành công | — |
+| 13 | `LIST_ROOMS` | C→S | rỗng | `ROOM_LIST` |
+| 14 | `ROOM_LIST` | S→C | u16 n, n×{u32 id, u8 state, u8 players, u8 cap, str name, str host} | server **đẩy** khi đổi (id 0) |
+| 15 | `CREATE_ROOM` | C→S | str name | `ROOM_STATE` |
+| 16 | `JOIN_ROOM` | C→S | u32 room_id | `ROOM_STATE` |
+| 17 | `LEAVE_ROOM` | C→S | rỗng | `OK` |
+| 18 | `ROOM_STATE` | S→C | u32 id, u8 state, u8 cap, u32 host_user, u32 match_id, str name, u8 n, n×{u32 user_id, u8 team, u8 ready, str name} | là phản hồi cho người gây ra, đẩy (id 0) cho người khác |
+| 19 | `JOIN_TEAM` | C→S | u8 team (1..3) | `ROOM_STATE` |
+| 20 | `LEAVE_TEAM` | C→S | rỗng | `ROOM_STATE` |
+| 21 / 22 | `READY` / `NOT_READY` | C→S | rỗng | `ROOM_STATE` |
+| 23 | `START_MATCH` | C→S | rỗng | `OK`, sau đó `MATCH_STARTED` |
+| 24 | `MATCH_STARTED` | S→C | u32 match_id, u32 room_id, u32 worker_pid, u32 user_id, u8 team, str username | từ Match Worker |
+| 25 | `MATCH_BOOTSTRAP` | S→C | u32 match_id, u8 n, n×{u32 user_id, u8 team, u8 x, u8 y, str name} | snapshot giả (không có engine) |
+| 26 | `SERVER_EVENT` | S→C | u8 code (1 HOST_CHANGED, 2 START_FAILED, 3 KICKED, 4 INFO), str text | thông báo |
+
+**Mã lỗi mới (11–30):** 11 `NOT_AUTHENTICATED`, 12 `ALREADY_AUTHENTICATED`, 13 `AUTH_FAILED`, 14 `USERNAME_TAKEN`, 15 `INVALID_INPUT`, 16 `RATE_LIMITED`, 17 `ALREADY_LOGGED_IN`, 18 `ROOM_NOT_FOUND`, 19 `ROOM_FULL`, 20 `ROOM_IN_GAME`, 21 `ALREADY_IN_ROOM`, 22 `NOT_IN_ROOM`, 23 `NOT_HOST`, 24 `TEAM_FULL`, 25 `INVALID_TEAM`, 26 `START_CONDITION`, 27 `NEED_TEAM`, 28 `ROOM_LIMIT`, 29 `MATCH_FAILED`, 30 `INTERNAL`.
+
+**Hai loại lỗi:** *lỗi lệnh* (mã 11–30 và `BAD_STATE` trong trận) mang `request_id` của yêu cầu và **không đóng kết nối**; *lỗi giao thức* (`BAD_FRAME`, `BAD_PAYLOAD`, type chỉ của server…) vẫn gửi `ERROR` rồi đóng như Phase 2.
+
+**Luồng điển hình:** `HELLO`→`WELCOME`→`REGISTER`→`OK`→`LOGIN`→`AUTH_OK`(+`ROOM_LIST` đẩy)→`CREATE_ROOM`→`ROOM_STATE`→`JOIN_TEAM`→`READY`→`START_MATCH`→`OK`→(chuyển giao fd)→`MATCH_STARTED`→`MATCH_BOOTSTRAP`→`PING`/`PONG`. Sau `MATCH_STARTED` cùng một kết nối TCP, `session` giữ nguyên, nhưng `WELCOME.worker_pid` ban đầu là của Lobby (danh tính trận lấy từ `MATCH_STARTED`).
+
+**Hạn chế:** mật khẩu đi dạng rõ (chưa TLS). Xem `LOBBY_DESIGN.md` §2.
+
+---
+
+# Phase 4: thông điệp Game Engine (đã cài đặt)
+
+Cùng header/framing v1, không có giao thức thứ hai. Bố cục byte chính xác: chú thích đầu `include/conquest/game_proto.h`; kích thước hợp lệ theo type: `cq_payload_valid` (`src/common/protocol.c`). Chỉ gửi **sau** `MATCH_STARTED`/`MATCH_BOOTSTRAP`, từ Match Worker. `version` là bộ đếm thay đổi của trận.
+
+| Type | Tên | Hướng | Payload | Phản hồi / ghi chú |
+| --- | --- | --- | --- | --- |
+| 27 | `GAME_SNAPSHOT` | S→C | u32 version, u8 state, u32 remaining_ms, u32 next_tick_ms, u32 ticks, 3×4×u32 tài nguyên, 3×u32 bitmask quyền (bit = mỏ×3 + loại), u8 n, n×{u32 user, u8 team, u8 x, u8 y, u8 connected, str name} | gửi một lần ngay sau `MATCH_BOOTSTRAP` |
+| 28 | `MOVE_REQUEST` | C→S | u8 x, u8 y (ô đích) | `MOVE_RESULT` hoặc `ERROR` |
+| 29 | `MOVE_RESULT` | S→C | u32 version, u8 x, u8 y | trả lời riêng |
+| 30 | `PLAYER_MOVED` | S→C | u32 version, u32 user, u8 x, u8 y, u8 connected | broadcast, **gồm cả người vừa đi**; `connected=0` khi ngắt |
+| 31 | `INTERACT_REQUEST` | C→S | u8 res (0 gỗ, 1 đá, 2 sắt) | `QUIZ_DATA` hoặc `ERROR` (đây là "QUIZ_REQUEST" của đặc tả) |
+| 32 | `QUIZ_DATA` | S→C | u32 session, u8 mine, u8 res, u16 question_id, str câu hỏi, 4×str phương án | **không có đáp án, không có lời giải** |
+| 33 | `QUIZ_ANSWER` | C→S | u32 session, u8 choice (0..3) | `QUIZ_RESULT` hoặc `ERROR` |
+| 34 | `QUIZ_RESULT` | S→C | u32 session, u8 correct, u8 status (0 không đổi, 1 đã cấp quyền, 2 đội đã có quyền), u8 mine, u8 res | trả lời riêng; không tiết lộ đáp án đúng khi sai |
+| 35 | `MINING_RIGHT_UPDATED` | S→C | u32 version, u8 team (0..2), u8 mine, u8 res, u8 active | broadcast |
+| 36 | `RESOURCE_UPDATED` | S→C | u32 version, u32 tick_no, 3×4×u32 (đội × gỗ, đá, sắt, vàng) | broadcast mỗi tick có thay đổi |
+| 37 | `MATCH_TIME_SYNC` | S→C | u32 version, u8 state, u32 remaining_ms, u32 next_tick_ms | mỗi 5 s |
+| 38 | `MATCH_FINISHED` | S→C | u32 version, u32 ticks, u8 n, n×{u8 team, 4×u32 tài nguyên} theo hạng | **đúng một lần** |
+
+**Mã lỗi mới (31–36), đều là lỗi lệnh, mang `request_id`, không đóng kết nối:** 31 `GAME_OVER`, 32 `BAD_MOVE` (cũng dùng cho cooldown), 33 `NO_MINE`, 34 `NO_QUIZ`, 35 `HAVE_RIGHT`, 36 `RIGHT_LIMIT`. Ánh xạ khác: ngoài trận / không phải người chơi → `BAD_STATE`; loại tài nguyên hoặc lựa chọn sai → `INVALID_INPUT`. Lệnh lobby trong trận vẫn trả `BAD_STATE`.
+
+**Không tin client:** `user_id`, đội, tài nguyên, quyền và vị trí hiện tại **không có** trong bất kỳ request nào; server dùng danh tính của kết nối.
+
+**Luồng:** `MATCH_STARTED` → `MATCH_BOOTSTRAP` → `GAME_SNAPSHOT` → (`MOVE_REQUEST`→`MOVE_RESULT` + `PLAYER_MOVED`) … `INTERACT_REQUEST`→`QUIZ_DATA`→`QUIZ_ANSWER`→`QUIZ_RESULT` (+`MINING_RIGHT_UPDATED`) … `RESOURCE_UPDATED` mỗi tick … `MATCH_TIME_SYNC` … `MATCH_FINISHED`.

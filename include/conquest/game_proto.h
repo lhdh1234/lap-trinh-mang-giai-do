@@ -1,0 +1,67 @@
+#ifndef CONQUEST_GAME_PROTO_H
+#define CONQUEST_GAME_PROTO_H
+/* Payload của các message Game Engine (Phase 4); khung/header dùng chung giao thức v1 (protocol.h). Big-endian.
+ * "str" = u8 độ dài + byte. Client KHÔNG BAO GIỜ nhận đáp án đúng hay lời giải thích: QUIZ_DATA chỉ có câu hỏi + 4 phương án.
+ *
+ *   MOVE_REQUEST (C->S)   u8 x, u8 y                      MOVE_RESULT (S->C, trả lời)  u32 version, u8 x, u8 y
+ *   PLAYER_MOVED (S->C)   u32 version, u32 user, u8 x, u8 y, u8 connected              (gửi cả cho người vừa đi)
+ *   INTERACT_REQUEST (C->S) u8 res (0 gỗ, 1 đá, 2 sắt)    -> QUIZ_DATA (trả lời)
+ *   QUIZ_DATA (S->C)      u32 session, u8 mine, u8 res, u16 question_id, str question, 4 x str option
+ *   QUIZ_ANSWER (C->S)    u32 session, u8 choice (0..3)   -> QUIZ_RESULT (trả lời)
+ *   QUIZ_RESULT (S->C)    u32 session, u8 correct, u8 status (0 không đổi, 1 đã cấp quyền, 2 đội đã có quyền), u8 mine, u8 res
+ *   MINING_RIGHT_UPDATED  u32 version, u8 team, u8 mine, u8 res, u8 active
+ *   RESOURCE_UPDATED      u32 version, u32 tick_no, 3 x 4 x u32 (đội 0..2 x gỗ, đá, sắt, vàng)
+ *   MATCH_TIME_SYNC       u32 version, u8 state (1 chạy, 2 kết thúc), u32 remaining_ms, u32 next_tick_in_ms
+ *   MATCH_FINISHED        u32 version, u32 ticks, u8 n, n x { u8 team (0..2), 4 x u32 tài nguyên } theo thứ hạng giảm dần
+ *   GAME_SNAPSHOT         u32 version, u8 state, u32 remaining_ms, u32 next_tick_in_ms, u32 ticks, 3 x 4 x u32 tài nguyên,
+ *                         3 x u32 bitmask quyền (bit = mine*3 + res), u8 n, n x { u32 user, u8 team, u8 x, u8 y, u8 connected, str name } */
+#include "conquest/game_config.h"
+#include "conquest/lobby_config.h"
+#include "conquest/game_map.h"
+#include "conquest/lobby_proto.h"
+
+typedef struct { uint32_t user_id; uint8_t team, x, y, connected; char name[LB_USER_MAX + 1]; } GpPlayer;
+typedef struct {
+    uint32_t version, remaining_ms, next_tick_ms, ticks;
+    uint8_t state;
+    uint32_t res[LB_TEAMS][4];
+    uint32_t rights[LB_TEAMS];
+    uint8_t n;
+    GpPlayer p[LB_ROOM_CAP];
+} GpSnapshot;
+typedef struct { uint32_t version; uint8_t x, y; } GpMoveResult;
+typedef struct { uint32_t version, user_id; uint8_t x, y, connected; } GpPlayerMoved;
+typedef struct { uint32_t session; uint8_t mine, res; uint16_t question_id; char text[256]; char opt[4][128]; } GpQuiz;
+typedef struct { uint32_t session; uint8_t correct, status, mine, res; } GpQuizResult;
+typedef struct { uint32_t version; uint8_t team, mine, res, active; } GpRight;
+typedef struct { uint32_t version, tick_no; uint32_t res[LB_TEAMS][4]; } GpResources;
+typedef struct { uint32_t version, remaining_ms, next_tick_ms; uint8_t state; } GpTimeSync;
+typedef struct { uint32_t version, ticks; uint8_t n; struct { uint8_t team; uint32_t res[4]; } r[LB_TEAMS]; } GpFinished;
+
+/* pack_*: độ dài payload, 0 nếu `cap` quá nhỏ. unpack_*: true nếu hợp lệ đúng từng byte. */
+/* Xếp hạng TẠM THỜI (open item: tiêu chí xếp hạng chưa được xác nhận): vàng -> sắt -> đá -> gỗ, hòa thì theo số đội.
+ * Một nơi duy nhất cho server (MATCH_FINISHED) và client (bảng xếp hạng lúc đang chơi). res[team][0..3] = gỗ, đá, sắt, vàng. */
+void gp_rank(const uint32_t res[][4], int order[LB_TEAMS]);
+size_t gp_pack_snapshot(uint8_t *o, size_t cap, const GpSnapshot *s);
+bool gp_unpack_snapshot(const uint8_t *p, size_t n, GpSnapshot *s);
+size_t gp_pack_move_request(uint8_t *o, size_t cap, int x, int y);
+bool gp_unpack_move_request(const uint8_t *p, size_t n, int *x, int *y);
+size_t gp_pack_move_result(uint8_t *o, size_t cap, const GpMoveResult *m);
+bool gp_unpack_move_result(const uint8_t *p, size_t n, GpMoveResult *m);
+size_t gp_pack_player_moved(uint8_t *o, size_t cap, const GpPlayerMoved *m);
+bool gp_unpack_player_moved(const uint8_t *p, size_t n, GpPlayerMoved *m);
+size_t gp_pack_quiz(uint8_t *o, size_t cap, const GpQuiz *q);
+bool gp_unpack_quiz(const uint8_t *p, size_t n, GpQuiz *q);
+size_t gp_pack_answer(uint8_t *o, size_t cap, uint32_t session, int choice);
+bool gp_unpack_answer(const uint8_t *p, size_t n, uint32_t *session, int *choice);
+size_t gp_pack_quiz_result(uint8_t *o, size_t cap, const GpQuizResult *r);
+bool gp_unpack_quiz_result(const uint8_t *p, size_t n, GpQuizResult *r);
+size_t gp_pack_right(uint8_t *o, size_t cap, const GpRight *r);
+bool gp_unpack_right(const uint8_t *p, size_t n, GpRight *r);
+size_t gp_pack_resources(uint8_t *o, size_t cap, const GpResources *r);
+bool gp_unpack_resources(const uint8_t *p, size_t n, GpResources *r);
+size_t gp_pack_time_sync(uint8_t *o, size_t cap, const GpTimeSync *t);
+bool gp_unpack_time_sync(const uint8_t *p, size_t n, GpTimeSync *t);
+size_t gp_pack_finished(uint8_t *o, size_t cap, const GpFinished *f);
+bool gp_unpack_finished(const uint8_t *p, size_t n, GpFinished *f);
+#endif

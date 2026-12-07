@@ -2,10 +2,128 @@
 
 ## Hiện tại
 
-- **Phase:** 2 — Network Core: **hoàn thành, đã nghiệm thu sau review cuối** (xem "Nghiệm thu Phase 2"). Phase 3 chưa bắt đầu.
-- **Phase 1:** Battlefield Terminal UI (Sixel + Half Block) đã nghiệm thu, commit `105c2b5` (tag `phase1-checkpoint`).
-- **Mã nguồn game:** Chưa có. UI vẫn dùng mock data và không kết nối server; network demo (`cq_client`) độc lập với UI.
-- **Git:** Phase 2 được commit với message "Complete Phase 2: TCP network core and concurrent match workers" (hash trong báo cáo cuối phiên làm việc và `git log`).
+- **Phase:** 4 — Game Engine: **đã cài đặt và kiểm thử, chờ nghiệm thu** (xem mục "Phase 4" ngay dưới). Phase 5 chưa bắt đầu.
+- **Checkpoint Phase 3:** đã cài đặt và kiểm thử (mục "Phase 3" bên dưới) nhưng **chưa commit** vì còn một tiêu chí nghiệm thu chưa được xác nhận: **Sixel trên Windows Terminal thật** (người dùng chưa xác nhận). Khi có xác nhận: cập nhật mục này + `ROADMAP.md`, rồi commit `Complete Phase 3: Authentication, lobby and match handoff`. Mã Phase 3 và Phase 4 hiện cùng nằm trong working tree; khi tách commit cần chọn file/hunk cẩn thận (Phase 4 sửa chung `protocol.*`, `server.h`, `worker.c`, `match.c`, `client_model.*`, `ui.h`, `renderer.c`, `hires.c`, `ui_client.c`, `Makefile`).
+- **Phase 2:** Network Core đã nghiệm thu, commit `7291aea`. **Phase 1:** Battlefield UI nghiệm thu, commit `105c2b5`.
+- **Git:** mã Phase 3 và Phase 4 **chưa commit** (chờ nghiệm thu); `.vscode/` không được commit.
+- **Client thật** (`make term`) chơi được vòng khai thác; `make ui-demo` vẫn là mock độc lập.
+
+## Phase 4 — Review cuối (2026-12-08)
+
+**Ngân hàng câu hỏi (đọc lại cả 100 câu, tự giải lại từng đáp án):** tất cả đáp án đúng; không có hai câu trùng ý; phương án nhiễu hợp lý; không lỗi chính tả. Chỉnh sau review:
+1. Câu "chỉ đi lên mà không bao giờ đi xuống" có phương án nhiễu "Khói" (cũng có thể coi là đúng) → thay bằng "Thang máy".
+2. Độ khó lệch: Fe/Ampe/2^10 đang ở nhóm *khó* còn các câu đố mẹo (Ông Tư, bắt tay, 3 mèo) ở nhóm *trung bình* → đổi chỗ ba cặp. Vẫn **40 dễ / 40 trung bình / 20 khó = 100**, đáp án A/B/C/D = 25 mỗi chữ; id được đánh lại bằng `tools/build_questions.py` (không ai dùng id cố định ngoài test, test vẫn đạt).
+3. Lưu ý trung thực: người rà soát là chính tôi (tác giả), không phải người thứ hai; nên người dùng nên đọc lại file `assets/questions/questions.vi.txt`.
+
+**Engine (đọc `game.c`, `match.c`, đối chiếu test):**
+- Xác thực: danh tính từ kết nối; vị trí/ô đích, loại tài nguyên, phiên quiz đều kiểm tại server (`test_server_rejects_cheating`). Hai trận là hai tiến trình, không chia sẻ gì (`test_two_matches_in_parallel`).
+- Phiên quiz một lần dùng; sai → câu bị thay nên không dò đáp án bằng cách thử lại. Đáp án/lời giải không có trong payload: thêm `test_quiz_payload_has_no_answer` (100 câu: độ dài `QUIZ_DATA` đúng bằng các trường khai báo, không byte thừa).
+- Quyền không cấp trùng (`HAVE_RIGHT`, đồng đội trả lời sau → status 2). Quyền mới **không tính hồi tố**: `pay_tick` chỉ trả quyền có `since_ms <= tick_ms`, và `game_advance` luôn chạy trước khi cấp quyền nên mọi tick đã đến hạn được trả trước; tick đến muộn trả bù đúng từng tick (`test_right_timing_around_tick`, `test_yields_per_tick`).
+- Không sinh sau deadline: tick `<= end_ms` mới được trả, `MATCH_FINISHED` một lần nhờ `finish_sent` (kiểm tra thực tế 1,2 s sau kết thúc).
+- **Sửa một điểm yếu thiết kế phát hiện khi review:** `--move-cooldown-ms 0` trước đây chỉ có tác dụng khi kèm `--tick-ms`/`--match-ms` (0 bị dùng làm "mặc định"). Nay `ServerConfig` dùng -1 = mặc định, 0 là giá trị hợp lệ.
+- Luật demo tập trung ở `game_config.h`; ngoại lệ có ghi chú: quy tắc xếp hạng (`gp_rank`) và vị trí xuất phát (`LB_MOCK_SPAWN_*` trong `lobby_config.h`).
+
+**UI:** nghiệp vụ Phase 4 không dùng state mock (`UIState.game != NULL`; chỉ còn dùng tên/màu đội mock trong `teams[]` để vẽ, lâu đài luôn trung lập). Khóa vẽ lại Sixel gồm `gen` = băm vị trí/đội/kết nối + chế độ cửa sổ quiz + `real`, nên mọi thay đổi trong ảnh (người chơi đi/vào/ra, popup đổi cỡ) đều buộc gửi lại ảnh; số liệu/tài nguyên là văn bản ncurses nên không cần. **Chưa kiểm tra bằng Windows Terminal thật.** Yêu cầu review bị cắt ở mục 3 ("Kiểm tra việc invalidate…"); tôi hiểu là invalidate ảnh Sixel như trên.
+
+Kết quả chạy lại sau review: `test-game` 6974 + 131, `test-game-asan` 6974 + 131, `test-game-tsan` 131, `test-lobby` 130 + 35 + 204, `make all` sạch — 0 lỗi.
+
+## Phase 4 — Game Engine (2026-12-08)
+
+Thiết kế: `GAME_ENGINE_DESIGN.md`; giao thức: `PROTOCOL.md`; UI: `UI_DESIGN.md`. Chính sách demo cho luật chưa xác nhận: `REQUIREMENTS.md` ("Quyết định tạm thời Phase 4"). Không làm: lâu đài, vàng, mua sắm, phòng thủ, combat, chat, reconnect (Phase 5/6).
+
+| Mục | Trạng thái | Bằng chứng |
+| --- | --- | --- |
+| 4.1 Game State (người chơi, đội, tài nguyên, 6 mỏ, khung 3 lâu đài, quyền, version, chống tràn số) | Xong | `game.c`; `test_init_and_question_assignment`, `test_overflow_saturates` |
+| 4.2 Bản đồ & di chuyển (tọa độ logic tách khỏi render, kiểm tra phía server, broadcast, WASD giữ nguyên) | Xong | `game_map.c`; `test_map`, `test_movement`, `test_server_rejects_cheating`, `test_move_cooldown…` |
+| 4.3 Ngân hàng 100 câu (40/40/20, file ngoài mã, server giữ đáp án) | Xong | `assets/questions/questions.vi.txt`, `qbank.c`; `test_question_bank` |
+| 4.4 Quiz (phiên gắn người/mỏ/loại/câu, một lần dùng, hủy khi di chuyển/ngắt) | Xong | `test_quiz_sessions`, `test_wrong_answers…`, `test_server_rejects_cheating`, `test_disconnect_in_the_middle_of_a_quiz` |
+| 4.5 Quyền khai thác (không cấp trùng) | Xong | `test_rights_limit`, `test_mining_flow_and_finish` |
+| 4.6 Sinh tài nguyên (tick CLOCK_MONOTONIC trong poll, tick muộn, đồng hồ giả) | Xong | `worker.c` `next_deadline`; `test_yields_per_tick`, `test_right_timing_around_tick` |
+| 4.7 Đồng hồ 4 giờ, `MATCH_FINISHED` một lần, bảng xếp hạng | Xong (xếp hạng là quy tắc tạm thời) | `test_match_timer`, `test_ranking`, `test_mining_flow_and_finish` |
+| Giao thức 12 type mới + 6 mã lỗi | Xong | `test_protocol_codecs`; `test_protocol` |
+| 4.8 Tích hợp Battlefield (dữ liệu server thay mock; Shop/Inventory/Combat/Castle/Chat ghi "chưa triển khai") | Xong (Half Block kiểm tra bằng tmux; **Sixel chưa thử trên terminal thật**) | `ui_client.c`, `renderer.c`, `hires.c`; `tools/ui_game_smoke.sh` |
+| 4.9 Kiểm thử | Xong | bảng dưới |
+
+**Ngân hàng 100 câu:** đúng 100 dòng hợp lệ — 40 `easy`, 40 `medium`, 20 `hard`; đáp án đúng A/B/C/D = 25/25/25/25; 100 id và 100 câu khác nhau; UTF-8 hợp lệ; không có câu CNTT/mạng; câu do tôi soạn và đã rà từng đáp án một lượt (chưa có người ngoài thẩm định; nguồn nội dung vẫn là điểm mở 10).
+
+**Kết quả kiểm thử thực tế** (WSL Ubuntu, GCC `-Wall -Wextra -Wpedantic -Werror`):
+
+| Lệnh | Kết quả |
+| --- | --- |
+| `make test-game` | `test_game` **6974/6974** check (13 test đơn vị) + `test_match` **131/131** check (7 test tích hợp: snapshot + danh tính, vòng khai thác 2 client thật đến `MATCH_FINISHED`, từ chối gian lận, ngắt kết nối giữa quiz, hai trận song song, cooldown phía server, fd/zombie) — 0 lỗi |
+| `make test-game-asan` (ASan + UBSan) | 6974 + **131** check (gồm test fd/zombie), 0 lỗi, không báo leak/UB; fd supervisor 10→10, lobby 9→9 |
+| `make test-game-tsan` (server dưới TSan) | **131/131**, không cảnh báo ThreadSanitizer |
+| Hồi quy Phase 3: `make test-lobby`, `test-lobby-asan`, `test-lobby-tsan` | 130 + 35 + 204 / 130 + 35 + 204 / 204, 0 lỗi |
+| Hồi quy Phase 2: `make test-network`, `test-asan`, `test-tsan` | 379 + 7 + 163 / 379 + 7 + 163 / 7 + 163, 0 lỗi |
+| `make all` | sạch (`ui-demo`, `server`, `client`, `stress`, `term`) |
+| `make ui-demo` | header mock vẫn "Match #003 / Time 03:17:26 / Team: Team Red", leaderboard mock 45/95/280/620 (kiểm tra bằng tmux) |
+| Stress `--mode echo` 20 vòng × 256 B | 10 / 50 / 100 client: 200/200, 1000/1000, 2000/2000 echo đúng, 0 lỗi (chỉ để hồi quy, không phải benchmark) |
+| fd / zombie | 5 vòng mở trận → để dở quiz → ngắt hết: supervisor 10→10, lobby 9→9, 0 zombie sau mỗi vòng |
+| `tools/ui_game_smoke.sh` (2 `cq_term` Half Block trong tmux, tick 2 s) | A đi tới M1, mở picker và câu hỏi tiếng Việt, trả sai ("Chưa đúng… không bị phạt"), thử tiếp tới khi đúng; panel mỏ hiện "đã có quyền"; gỗ đội A tăng +30/tick, **cả hai màn hình hiện cùng tổng** (690 → 750…); B mở popup Kho: tài nguyên thật + "Vật phẩm: chưa triển khai" |
+
+**Lỗi tìm thấy nhờ test và đã sửa trong Phase 4:**
+1. `test_game` treo vô hạn: vòng `walk_to` của chính test lặp mãi khi cooldown mặc định (25 ms) chặn bước đi trên game có đồng hồ giả — đã sửa test (thêm giới hạn vòng lặp và cooldown 0 cho game timer ngắn); engine không sai.
+2. Lỗi biên dịch/`-Werror` (thiếu `<stdlib.h>`, `<stdio.h>`, include `game_map.h`, `lobby.c` thiếu trường `next_deadline` khi thêm hook, chuỗi `printf` bị xuống dòng thật khi sinh file bằng script) — đã sửa trước khi chạy.
+3. Smoke script gửi phím chữ cái sau khi cửa sổ đã đóng nên A "đi" ngoài mỏ: đã đổi sang phím số trong script (không phải lỗi sản phẩm).
+
+**Giới hạn đã biết / chưa làm:**
+- **Sixel chưa được kiểm tra trên Windows Terminal thật** trong phiên này (tmux không có Sixel). Phần Sixel đã đổi: `hires.c` (vẽ hiệp sĩ người khác, lâu đài trung lập) và khóa "ảnh đã gửi" (`gen`); chỉ biên dịch và chạy qua logic chung, chưa xem bằng mắt. Half Block được xem qua tmux, nhưng ảnh chụp tmux không cho thấy sprite (chỉ thấy văn bản) nên vị trí/màu hiệp sĩ người khác chưa được xác nhận bằng mắt — dữ liệu vị trí đã được kiểm bằng test mô hình client.
+- Chưa reconnect vào trận: ngắt kết nối giữ vị trí và quyền của đội nhưng người đó không quay lại được (Phase 6). Sau `MATCH_FINISHED` worker chạy tiếp tới khi hết người.
+- Không có hình phạt/giới hạn lượt trả lời; không có chọn mỏ độc quyền (điểm mở 2).
+- Xếp hạng là quy tắc tạm thời; điểm mở 1, 2, 8, 9, 10, 12 vẫn mở. Câu hỏi do tôi soạn, chưa có người thẩm định.
+- Match Log của UI chỉ có 1 dòng (khung Phase 1); model giữ 8 dòng gần nhất.
+- Popup quiz căn giữa toàn màn hình (như các popup Phase 1) nên che một phần panel bên phải.
+- Không có test tự động cho `ui_client.c`/renderer ngoài hai script tmux; `client_model.c` được test tích hợp đầy đủ.
+
+**Chạy:** `README.md` mục "Game Engine (Phase 4)" (demo 2 người từng bước, timing demo, cách test timer không chờ 4 giờ).
+
+## Phase 3 — Authentication & Lobby (2026-12-07)
+
+Thiết kế: `LOBBY_DESIGN.md`; thông điệp: `PROTOCOL.md`; UI: `UI_DESIGN.md`. Quyết định nghiệp vụ tạm thời (chưa xác nhận): `REQUIREMENTS.md` cuối file.
+
+| Mục | Trạng thái | Bằng chứng |
+| --- | --- | --- |
+| 3.1 Xác thực (đăng ký/đăng nhập/đăng xuất, SQLite prepared, Argon2id, giới hạn thử, không log mật khẩu) | Xong | `accounts.c`; `test_accounts` (35), `test_register_login_logout`, `test_login_rate_limit`, `test_malformed_requests` |
+| 3.2 Session phía server, chính sách đăng nhập trùng, thu hồi khi ngắt | Xong | `lobby.c`; `test_lobby_requires_login`, `…register_login_logout` |
+| 3.3 Lobby, danh sách phòng đẩy từ server | Xong | `test_rooms_create_join_leave` (push, không poll) |
+| 3.4 Phòng (tạo/vào/rời/xóa khi rỗng/chuyển chủ, kiểm tra tại server, không vượt sức chứa khi vào đồng thời) | Xong | `rooms.c` (130 check); `test_room_full…`, `test_concurrent_join…` (14 JOIN → đúng 9), `test_host_leaves…` |
+| 3.5 Đội (tối đa 3, 3 đội demo, cấu hình tập trung, đổi đội xóa Ready) | Xong | `lobby_config.h`; `test_teams_limits_and_ready` (4 người tranh 1 chỗ → 1 thắng) |
+| 3.6 Ready + Start (chỉ host, đúng một lần, điều kiện demo) | Xong | `test_start_requires_host_and_conditions` |
+| 3.7 Chuyển giao phòng sang Match Worker (SCM_RIGHTS + byte còn lại + ACK + rollback) | Xong | `test_start_match_hands_room…`, `…two_matches…`, `…handoff_loses_and_duplicates_nothing`, `…start_failure_rolls…`, `…member_disconnects_during_start`, `…many_matches_do_not_leak…` |
+| 3.8 Terminal UI nối mạng, không chặn | Xong (kiểm tra bằng tmux, 2 client thật) | `ui_client.c`; `tools/ui_smoke.sh`, `tools/ui_disconnect.sh` |
+| 3.9 Kiểm thử | Xong | bảng dưới |
+
+**Kết quả kiểm thử thực tế** (WSL Ubuntu, GCC `-Wall -Wextra -Wpedantic -Werror`):
+
+| Lệnh | Kết quả |
+| --- | --- |
+| `make test-lobby` | `test_rooms` 130/130, `test_accounts` 35/35, `test_lobby` **204/204** (18 test tích hợp: xác thực, phòng, đội, start, chuyển giao, hai trận độc lập, kill -9 worker, lobby crash, shutdown có trận) — 0 lỗi; chạy 3 lần liên tiếp đều đạt |
+| `make test-lobby-asan` (ASan + UBSan, server + client + test) | 130 + 35 + 204 check, 0 lỗi, không báo leak |
+| `make test-lobby-tsan` (server dưới TSan) | 204/204, không cảnh báo |
+| `make test-network` (hồi quy Phase 2, `--mode echo`) | 379 + 7 + 163 check, 0 lỗi |
+| `make test-asan` / `make test-tsan` (hồi quy Phase 2) | 379 + 7 + 163 / 7 + 163, 0 lỗi |
+| `make all` | build sạch: `ui-demo`, `server`, `client`, `stress`, `term` |
+| Stress hồi quy `--mode echo`, 200 vòng × 256 B | 10 / 50 / 100 client: 2000/2000, 10000/10000, 20000/20000 echo đúng, 0 lỗi; p99 0,215 / 0,586 / 1,056 ms; RSS đỉnh 4,6 / 4,7 / 6,7 MB; server thoát mã 0 (một lần chạy mỗi mức, chỉ là chỉ dấu) |
+| `tools/ui_smoke.sh` (2 `cq_term` thật trong tmux) | đăng ký → lobby → tạo/vào phòng → chọn đội → Ready → Start → cả hai vào Battlefield, header "Match #1 / Player / Team" đúng từng người |
+| `tools/ui_disconnect.sh` | server vắng mặt: "Disconnected: connect failed: Connection refused"; kill -9 server khi đang ở lobby: về Main Menu với "Disconnected: server shutdown"; UI vẫn nhận phím |
+| Đo fd (trong `test_lobby`) | sau 6 vòng tạo→bắt đầu→kết thúc trận: lobby 9→9, supervisor 10→10, không zombie; ca ngắt kết nối giữa lúc start: 9→9 và 10→10 |
+
+**Lỗi tìm thấy nhờ test và đã sửa:**
+1. *Crash Lobby Worker* (SIGSEGV) ở `JOIN_TEAM/LEAVE_TEAM/READY/NOT_READY`: `finish_room_cmd(…, rooms_x(…, &room), room)` — C không quy định thứ tự đánh giá đối số nên `room` được đọc trước khi hàm gán. Sửa bằng biến trung gian. (Lỗi đúng loại "client hợp lệ làm sập lobby"; được `test_teams…` và ASan bắt.)
+2. *Rò bộ nhớ phía client trong test*: `cl_close` bỏ qua giải phóng khi kết nối đã bị server đóng; nay `nc_close` luôn chạy (idempotent).
+3. Trong lúc viết lobby: dùng `room` sau khi phòng có thể đã bị xóa (`try_handoff`), ghost session khi ngắt giữa chuyển giao, và các lỗi biên dịch `-Werror` — đã sửa trước khi chạy test tích hợp.
+4. Test đo fd ban đầu lấy mốc trước khi server "khởi động nguội" (một fd mở lười của SQLite/RNG) — đã sửa test bằng bước warm-up; dữ liệu vòng lặp cho thấy không có rò rỉ theo trận.
+
+**Giới hạn đã biết / chưa làm** (chi tiết: `LOBBY_DESIGN.md` §9):
+- **Không TLS** — mật khẩu đi dạng rõ; chỉ localhost/LAN, tài khoản thử.
+- Lobby Worker là điểm đơn; sập thì phòng chưa vào trận mất (tài khoản còn). Đã kiểm thử phục hồi.
+- Chưa reconnect vào trận; rời trận = đóng kết nối. Trận chưa có engine: Battlefield thật chỉ là bảng mock + danh tính do server cấp.
+- Giới hạn tốc độ theo IP (NAT gom người dùng); danh sách phòng không phân trang.
+- **Sixel chưa được thử lại bằng terminal thật trong phiên này** (tmux không hỗ trợ Sixel): đường vẽ Sixel chỉ đổi cách lưu khóa "ảnh đã gửi" (biến toàn cục để buộc vẽ lại khi quay lại Battlefield); Half Block được kiểm tra qua tmux. Cần xem tay `build/cq_term` trong Windows Terminal trước khi nghiệm thu.
+- UI client chưa có test tự động ngoài hai script tmux; mô hình client (`client_model.c`) được test tích hợp đầy đủ.
+- Điểm mở 6 (số đội) và 7 (tài khoản) vẫn mở; các giá trị demo chỉ là tạm thời.
+
+**Chạy:** xem `README.md` mục "Authentication & Lobby (Phase 3)" (hướng dẫn demo nhiều người từng bước).
 
 ## Phase 2 — Network Core (2026-12-07)
 

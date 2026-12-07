@@ -53,3 +53,29 @@ Không tự chọn phương án. Ghi nhận câu trả lời tại đây và c�
 ## Ngoài phạm vi Phase 0
 
 Chưa triển khai mã game, network, giao diện tương tác, lưu trữ tài khoản hay bộ câu hỏi. Chưa bổ sung luật ngoài các thông tin đã nêu.
+
+## Quyết định tạm thời Phase 3 (chưa được xác nhận — không đóng điểm mở)
+
+Các lựa chọn dưới đây chỉ để demo Lobby chạy được; được định nghĩa tập trung ở `include/conquest/lobby_config.h` và có thể đổi mà không sửa logic. **Điểm 6 và 7 ở trên vẫn mở.**
+
+- **Điểm 6 (số đội/người):** demo dùng `LB_TEAMS = 3` (Red/Blue/Purple theo mock UI), tối đa 3 người/đội (yêu cầu đã nêu), phòng tối đa 9. Đổi đội trước khi bắt đầu được; sau khi bắt đầu thì không. Điều kiện bắt đầu demo: ≥ 2 đội có người, mọi thành viên có đội và Ready (kể cả chủ phòng). Đội không cần đầy.
+- **Điểm 7 (đăng nhập):** demo dùng tài khoản username + mật khẩu tự đăng ký, lưu SQLite cục bộ (`data/conquest.db`, không commit), mật khẩu băm Argon2id. Đăng nhập trùng: người đến trước giữ phiên, người sau bị từ chối. Chưa có TLS (chỉ localhost/LAN).
+- Tên phòng do người tạo đặt; mã trận do server cấp (tăng dần). Đây chỉ là mã hiển thị, không phải luật.
+
+## Quyết định tạm thời Phase 4 (chưa được xác nhận — không đóng điểm mở)
+
+Chỉ để demo Game Engine chạy được; tập trung ở `include/conquest/game_config.h` (thông số) và `src/server/game.c` (một hàm cho mỗi quy tắc), đổi được mà không đổi kiến trúc. Thiết kế: `GAME_ENGINE_DESIGN.md`.
+
+**Luật đã xác nhận (không phải tạm thời):** trận 4 giờ; chu kỳ 30 giây; sản lượng 30 gỗ / 15 đá / 5 sắt; 6 mỏ, 3 lâu đài; mỏ chỉ dùng gỗ/đá/sắt; đáp án đúng mới được khai thác.
+
+| Điểm mở | Phần đã quyết định *tạm thời* để chạy demo | Còn mở |
+| --- | --- | --- |
+| 1 Xếp hạng | `gp_rank`: vàng → sắt → đá → gỗ, hòa thì theo số đội. **Không** đồng nhất đồng với gỗ, không thêm tài nguyên. | Tiêu chí cuối và xử lý hòa |
+| 2 Bãi khai thác / quyền | Quyền là boolean theo (đội, mỏ, loại), cấp khi một thành viên trả lời đúng, **vĩnh viễn** (không mất khi rời/ngắt kết nối), thuộc đội (không cộng dồn theo người). Nhiều đội cùng khai thác một mỏ được. Một đội giữ tối đa 18 quyền (6×3, thực tế không giới hạn). Câu hỏi cố định theo (mỏ, loại): gỗ = dễ, đá/sắt = trung bình. Trả lời sai: không phạt, thử lại ngay, câu đổi sang câu khác cùng độ khó. Không giới hạn thời gian/lượt trả lời; phiên bị hủy khi di chuyển/ngắt kết nối. | Chiếm bãi, độc quyền, mất quyền, giới hạn lượt/thời gian |
+| 8 Bản đồ / di chuyển | Di chuyển theo ô lưới 4 hướng, 1 ô/bước, trong x 2..62, y 3..29, không va chạm địa hình; cooldown 25 ms/bước; mọi người xuất phát tại (32,16). | Địa hình/va chạm, tốc độ thật, điều khiển nhân vật cùng đội |
+| 9 Nhịp trận | Đồng hồ 4 giờ tính từ lúc Match Worker bắt đầu trận; tick chung của trận tại k×30 s; quyền cấp sau tick nào được trả từ tick kế (không phát bù chu kỳ đã qua); tick muộn do worker bị chặn vẫn được trả đủ, không trùng. Ngắt kết nối: giữ vị trí, đội vẫn giữ quyền và vẫn nhận tài nguyên; không có reconnect (Phase 6). | Chu kỳ tính từ lúc sở hữu hay từ đầu trận, chính sách reconnect |
+| 10 Câu hỏi | Ngân hàng 100 câu đố vui tiếng Việt (40 dễ / 40 trung bình / 20 khó cho Phase 5), 4 phương án, trong file `assets/questions/questions.vi.txt`; không có câu CNTT/mạng; câu do tôi soạn (chưa có nguồn do người dùng chỉ định). | Nguồn/chủ sở hữu nội dung, độ khó lâu đài |
+| 12 Kết thúc trận | Hết giờ là điều kiện duy nhất; sau đó mọi lệnh đổi trạng thái bị từ chối; worker chạy tiếp cho tới khi hết người. | Đầu hàng, hòa, đội hết người |
+| Tài nguyên ban đầu | Cả ba đội bắt đầu từ 0 mọi loại (UI mock từng hiện số khác, chỉ là dữ liệu mẫu). | Có quà khởi đầu không |
+
+Các điểm 3, 4, 5, 6 (ngoài phần Phase 3), 7, 11 không đổi so với trên và **chưa được dùng** trong Phase 4 (thuộc Phase 5/6).

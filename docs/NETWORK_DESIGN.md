@@ -162,3 +162,14 @@ build/cq_client --port 5555 --name alice     # gõ: ping | echo xin chao | quit
 - Bản thường thoát worker bằng `_exit`; bản build với sanitizer (`__SANITIZE_ADDRESS__`) dùng `exit` để LeakSanitizer cũng kiểm worker. Child giải phóng các bản sao heap của supervisor (`pfds`, `who`, `slots`) trước khi chạy, nếu không LSan báo nhầm chúng là leak của worker. Đã chứng minh bằng canary: cố ý rò 777 byte trong worker thì LSan bắt được, và bản thật không có báo cáo nào.
 - Worker bị SIGKILL/crash không chạy LSan (hiển nhiên); đường dọn dẹp của nó chỉ được kiểm qua việc supervisor release slot và không còn zombie.
 - Chưa có mã hóa/xác thực (TCP trong môi trường lab).
+
+## 12. Phase 3: mở rộng IPC và chuyển giao phòng
+
+Đầy đủ ở `LOBBY_DESIGN.md` §6; tóm tắt phần mạng:
+
+- **Kênh điều khiển** supervisor↔worker vẫn là `AF_UNIX/SOCK_SEQPACKET` nhưng mỗi bản ghi nay có header 12 byte (`type, session, len`) + khối dữ liệu (≤ `IPC_DATA_MAX`) + tối đa **một** fd (SCM_RIGHTS). Bản ghi sai kích thước bị loại và fd đính kèm được đóng (không rò fd). Không mang dữ liệu game.
+- **Vai trò worker** (`WR_ECHO`, `WR_LOBBY`, `WR_MATCH`) chạy trên cùng lõi `worker.c`, nên framing/backpressure/timeout/logger không đổi.
+- **Một tiến trình đọc socket tại một thời điểm:** thành viên bị `frozen` (ngừng POLLIN) từ khi START được chấp nhận; chỉ sau khi Match Worker gửi ACK Lobby mới đóng bản sao fd. Các byte đã đọc nhưng chưa xử lý đi theo fd (`leftover`) và được nạp vào `InBuf` của Match Worker trước khi nó đọc socket → không mất/không lặp dữ liệu.
+- **fork an toàn:** chỉ supervisor fork (chưa có luồng nào); worker con tạo luồng logger *sau* fork. Match Worker không thừa kế fd của client khác (đóng trong con).
+- **Hồi phục:** `MATCH_FAIL{FORK|BUSY|INIT|DIED}` → rollback phòng về WAITING; Match Worker chết sau chuyển giao → kernel đóng fd, client thấy EOF, supervisor gửi `MATCH_ENDED`; Lobby chết → supervisor khởi động lại cho client kế tiếp.
+- **Kiểm thử:** `tests/test_lobby.c` (§ trạng thái ở `STATUS.md`): fd supervisor 10→10, lobby 9→9 sau 6 vòng tạo/kết thúc trận; không zombie.

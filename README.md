@@ -1,7 +1,8 @@
 # Conquest
 
 - **Phase 1** — runnable ncursesw Battlefield UI mock (`make ui-demo`); mock data only.
-- **Phase 2** — network core: TCP server with fork-based Match Workers, framed protocol, `poll`, async logger, and a demo client (see [Network core](#network-core-phase-2)). The UI is not yet connected to it.
+- **Phase 2** — network core: TCP server with fork-based Match Workers, framed protocol, `poll`, async logger, and a demo client (see [Network core](#network-core-phase-2)).
+- **Phase 3** — accounts, lobby, rooms, teams, Ready/Start and the hand-off of a whole room to one Match Worker, with a real networked Terminal UI (`make term`). See [Authentication & Lobby](#authentication--lobby-phase-3) for the step-by-step multi-player demo.
 
 ## Build and run (WSL Ubuntu)
 
@@ -77,7 +78,7 @@ Current preview captures:
 
 ## Network core (Phase 2)
 
-Linux/WSL only (POSIX sockets, `poll`, `fork`, `pthread`). No extra libraries beyond `build-essential`.
+Linux/WSL only (POSIX sockets, `poll`, `fork`, `pthread`). The Phase 2 echo server needs nothing beyond `build-essential`; since Phase 3 the server also links SQLite and libsodium (below). `build/cq_server --mode echo` is the exact Phase 2 behaviour.
 
 ```sh
 make server client stress          # build/cq_server, build/cq_client, build/cq_stress
@@ -90,3 +91,89 @@ build/cq_stress --port 5555 --clients 100 --rounds 200 --server-pid <pid>
 ```
 
 Server options: `--bind --port --max-clients --max-workers --per-worker --handshake-ms --idle-ms --stall-ms --worker-idle-ms --shutdown-ms --log-dir`. Stop with Ctrl-C or SIGTERM (graceful). Protocol: [`docs/PROTOCOL.md`](docs/PROTOCOL.md); design, technique-to-code map and demo guide: [`docs/NETWORK_DESIGN.md`](docs/NETWORK_DESIGN.md); measured results: [`docs/STATUS.md`](docs/STATUS.md).
+
+## Authentication & Lobby (Phase 3)
+
+**Security limit, read first:** there is **no TLS yet**. Passwords cross the network in clear text (they are stored as Argon2id hashes). Use throw-away test accounts on localhost or a trusted LAN only.
+
+### Dependencies
+
+```sh
+sudo apt install build-essential libncurses-dev libpng-dev libsqlite3-dev libsodium-dev tmux
+```
+
+No root? `tools/fetch_deps.sh` downloads the SQLite/libsodium headers into `./.deps` (the Makefile picks them up automatically; the runtime `.so` files must still be installed).
+
+### Build
+
+```sh
+make all            # ui-demo (mock only), server, client (Phase 2 CLI), stress, term (real client)
+make server term    # just what the demo needs
+```
+
+`build/ui_demo` is still the offline mock. `build/cq_term` is the real client. The account database defaults to `data/conquest.db` (created on demand, ignored by Git, delete it to reset all accounts).
+
+### Multi-player demo (3 terminals, one machine)
+
+```sh
+# Terminal 1 - server (lobby mode is the default)
+build/cq_server --port 5555 --log-dir build/logs
+
+# Terminals 2 and 3 - two players (run from the repo root so sprites load)
+build/cq_term --port 5555
+build/cq_term --port 5555
+```
+
+1. **Register** (Main Menu → Register): username 3-20 letters/digits/`_`, password 6-64 characters. You are logged in automatically. On the second terminal register another name.
+2. Terminal 2: **C** to create a room (e.g. "Iron Keep"). Terminal 3 sees it appear in the Lobby without refreshing; select it and press **Enter**.
+3. Both: **T**, then **1/2/3** to pick a team (max 3 per team; Red/Blue/Purple). The 2 players must end up in different teams (a match needs 2+ teams).
+4. Both: **R** to become Ready (the host too). Changing team clears Ready.
+5. Host only sees `[Enter] START MATCH`. Press it: both clients jump to the Battlefield, whose header shows the server-given **Match #id, Player and Team**. In another shell `pstree -p <server pid>` shows one Match Worker holding both connections.
+6. **Esc** leaves the match (closes the connection). When everyone has left, the Match Worker exits.
+
+Useful extras: `--host 192.168.x.y` for LAN play; a third terminal in the same room tests "full team" (4th player in a team is refused) and host migration (host presses L). `--renderer=halfblock` forces the fallback backend. Kill the server while a client is open: the client returns to the Main Menu with a `Disconnected` notice (it never hangs).
+
+Scripted check of the same flow with two real clients in tmux: `tools/ui_smoke.sh`; disconnect behaviour: `tools/ui_disconnect.sh`.
+
+### Tests
+
+```sh
+make test-lobby        # room/team logic (130 checks), accounts (35), lobby + hand-off integration (204)
+make test-lobby-asan   # same under ASan + UBSan
+make test-lobby-tsan   # server under TSan, integration tests against it
+make test-network      # Phase 2 regression (uses --mode echo)
+```
+
+Design: [`docs/LOBBY_DESIGN.md`](docs/LOBBY_DESIGN.md); messages: [`docs/PROTOCOL.md`](docs/PROTOCOL.md); UI: [`docs/UI_DESIGN.md`](docs/UI_DESIGN.md); results and limits: [`docs/STATUS.md`](docs/STATUS.md). Phase 3 has no game engine: the Battlefield after a match start is the mock board plus the server-provided identity.
+
+## Game Engine (Phase 4)
+
+Server-authoritative mining game on top of the lobby: walk to a mine, answer a (Vietnamese) quiz question, your **team** gains the mining right and is paid every 30 seconds (+30 wood / +15 stone / +5 iron per right). The match lasts 4 hours. Not in this phase (shown as "chưa triển khai"): castles, gold, shop, defence, combat, chat. Design: [`docs/GAME_ENGINE_DESIGN.md`](docs/GAME_ENGINE_DESIGN.md); messages: [`docs/PROTOCOL.md`](docs/PROTOCOL.md); provisional rules: [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) ("Quyết định tạm thời Phase 4").
+
+```sh
+make server term
+build/cq_server --port 5555 --log-dir build/logs                 # real timing: 30 s tick, 4 h match
+build/cq_server --port 5555 --tick-ms 5000 --match-ms 300000    # demo timing: 5 s tick, 5 min match
+```
+
+Server options added in Phase 4: `--questions FILE` (default `assets/questions/questions.vi.txt`; the server refuses to start if the bank is not exactly 40 easy + 40 medium + 20 hard valid questions), `--tick-ms`, `--match-ms`, `--move-cooldown-ms`.
+
+### Two-player mining demo
+
+1. Start the server (demo timing above) and two clients: `build/cq_term --port 5555` in two terminals. Register two accounts, create/join a room, pick **different** teams, both press `R`, host presses `Enter`.
+2. Both Battlefields show the other player's knight (team colour) and the server clock in the header. Player A: walk with `WASD`/arrows to a mine (e.g. M1 at the top-left), the side panel lists `[1] Wood [2] Stone [3] Iron`.
+3. Press `Q`, then `1`: a wood question appears. Answer with `A`-`D` (or `1`-`4`). A wrong answer costs nothing and the next `Q` gives another question. A correct one prints "Đúng! Đội N được khai thác …" and the panel shows "đã có quyền".
+4. On **both** screens the Leaderboard wood column of A's team grows by 30 at every tick, and the Match Log prints `Đội 1: +30 gỗ`. Player B can mine a different mine/resource for its own team.
+5. When the clock reaches 00:00:00 the Match Log says the match is over, the rank is shown, and moves/answers are refused. `Esc` leaves.
+
+Scripted version with two real clients in tmux (Half Block): `tools/ui_game_smoke.sh`.
+
+### How the timer is tested without waiting 4 hours
+
+Unit tests drive the engine with a fake clock (`tests/test_game.c`: a full 4-hour match, late ticks, ticks exactly at the boundaries). Integration tests start the real server with `--tick-ms 400 --match-ms 6000` and two real TCP clients (`tests/test_match.c`).
+
+```sh
+make test-game         # test_game (unit: map, bank, state, move, quiz, mining, tick, timer, codecs) + test_match (2 real clients)
+make test-game-asan    # same under ASan + UBSan
+make test-game-tsan    # server under TSan
+```

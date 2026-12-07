@@ -127,19 +127,24 @@ void hires_render(uint8_t *rgb,int W,int H,const UIState *st,const GraphicsAsset
     /* Sites. */
     for(int i=0;i<LOCATIONS;i++){bool cs=locations[i].type==LOC_CASTLE;const SpriteImage *s=cs?castle:mine;
         shadow(f,g.cx[i],g.cy[i]+g.sh[i]/2-P,g.sw[i]*52/100,P*3);
-        blit(f,s,g.cx[i],g.cy[i],P,cs?owner_team(locations[i].owner):3,false);}
+        blit(f,s,g.cx[i],g.cy[i],P,cs?site_team(st,i):3,false);}
     /* Player: stands on the node, or beside the site while interacting. */
     int px=W*(st->px-2)/60,py=H*(st->py-3)/27;
     for(int i=0;i<LOCATIONS;i++)if(abs(px-g.cx[i])<(g.sw[i]+kw)/2+P*2&&abs(py-g.cy[i])<(g.sh[i]+kh)/2+P*2){
         int right=g.cx[i]+g.sw[i]/2+kw/2+P*4,left=g.cx[i]-g.sw[i]/2-kw/2-P*4;px=(right+kw/2+P*4<W)?right:left;py=g.cy[i];break;}
-    shadow(f,px,py+kh/2-P,kw*55/100,P*2);blit(f,kn,px,py,P,0,false);
+    if(st->game)for(int k=0;k<st->game->nplayers;k++){if(st->game->p[k].me)continue;   /* other players, as the server placed them */
+        int qx=W*(st->game->p[k].x-2)/60,qy=H*(st->game->p[k].y-3)/27;
+        for(int i=0;i<LOCATIONS;i++)if(abs(qx-g.cx[i])<(g.sw[i]+kw)/2+P*2&&abs(qy-g.cy[i])<(g.sh[i]+kh)/2+P*2){
+            int right=g.cx[i]+g.sw[i]/2+kw/2+P*4,left=g.cx[i]-g.sw[i]/2-kw/2-P*4;qx=(right+kw/2+P*4<W)?right:left;qy=g.cy[i]+((k%2)?1:-1)*(kh/2+P);break;}
+        shadow(f,qx,qy+kh/2-P,kw*55/100,P*2);blit(f,kn,qx,qy,P,st->game->p[k].team,false);}
+    shadow(f,px,py+kh/2-P,kw*55/100,P*2);blit(f,kn,px,py,P,st->game?st->game->my_team:0,false);
     {int l=px-kw/2-P*3,r=px+kw/2+P*3,t=py-kh/2-P*3,b=py+kh/2+P*3,L=P*5,T=P;const uint8_t *gold=graphics_palette_rgb(PIX_GOLD);
      fill(f,l,t,L,T,gold);fill(f,l,t,T,L,gold);fill(f,r-L,t,L,T,gold);fill(f,r-T,t,T,L,gold);
      fill(f,l,b-T,L,T,gold);fill(f,l,b-L,T,L,gold);fill(f,r-L,b-T,L,T,gold);fill(f,r-T,b-L,T,L,gold);}
     /* Labels. */
     int focused=current_location(st),S=P>1?P:1;
     for(int i=0;i<LOCATIONS;i++){
-        const uint8_t *fg=locations[i].type==LOC_CASTLE?graphics_palette_rgb((owner_team(locations[i].owner)==1?PIX_BLUE_LIGHT:owner_team(locations[i].owner)==2?PIX_PURPLE_LIGHT:owner_team(locations[i].owner)==3?PIX_NEUTRAL_LIGHT:PIX_RED_LIGHT)):GOLD_TXT;
+        int ot=site_team(st,i);const uint8_t *fg=locations[i].type==LOC_CASTLE?graphics_palette_rgb((ot==1?PIX_BLUE_LIGHT:ot==2?PIX_PURPLE_LIGHT:ot==3?PIX_NEUTRAL_LIGHT:PIX_RED_LIGHT)):GOLD_TXT;
         int top=g.cy[i]+g.sh[i]/2+P*2;if(top+9*S+4*S>H)top=g.cy[i]-g.sh[i]/2-11*S-P*2;
         label(f,g.cx[i],top,locations[i].name,fg,i==focused,S);
     }

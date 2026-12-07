@@ -1,7 +1,13 @@
-/* Main server: accepts TCP connections, forks match workers on demand and hands each client socket to a
- * worker over a Unix-domain socket (SCM_RIGHTS). It never reads from a client socket, so parent and child
- * can never both read one. The supervisor is single-threaded; that is what makes fork() safe here. */
+/* Main server: accepts TCP connections, forks workers and hands each client socket to a worker over a
+ * Unix-domain socket (SCM_RIGHTS). It never reads from a client socket, so parent and child can never both
+ * read one. The supervisor is single-threaded; that is what makes fork() safe here.
+ *
+ * MODE_ECHO  (Phase 2): mock match workers are forked on demand and filled first-fit.
+ * MODE_LOBBY (Phase 3): one Lobby Worker gets every new client; when a lobby room starts a match the supervisor
+ *            forks a Match Worker for it and relays the hand-off messages (descriptors included) from the lobby
+ *            to that worker, then reports the outcome back to the lobby. */
 #include "conquest/server.h"
+#include "conquest/game_config.h"
 #include "conquest/ipc.h"
 #include "conquest/netutil.h"
 #include "conquest/protocol.h"
@@ -19,7 +25,13 @@
 #include <unistd.h>
 
 typedef enum { W_FREE = 0, W_RUNNING, W_STOPPING } WState;
-typedef struct { pid_t pid; int ctl; uint32_t match_id; int clients; WState state; int64_t empty_since; } WorkerSlot;
+typedef struct {
+    pid_t pid; int ctl; uint32_t match_id; int clients; WState state; int64_t empty_since;
+    WorkerRole role;
+    uint32_t room_id;            /* WR_MATCH: lobby room this match belongs to */
+    bool ready, acked, killed;   /* WR_MATCH: reported READY / adopted its players / killed for not starting in time */
+    int64_t spawn_ms;
+} WorkerSlot;
 
 typedef struct {
     const ServerConfig *cfg;
@@ -69,16 +81,40 @@ void server_config_defaults(ServerConfig *c) {
     c->stall_ms = CQ_STALL_TIMEOUT_MS;
     c->worker_idle_ms = CQ_WORKER_IDLE_MS;
     c->shutdown_ms = CQ_SHUTDOWN_GRACE_MS;
+    c->mode = MODE_LOBBY;
+    snprintf(c->db_path, sizeof(c->db_path), "%s", LB_DEFAULT_DB);
+    c->auth_fail_limit = LB_AUTH_FAIL_LIMIT;
+    c->auth_window_ms = LB_AUTH_WINDOW_MS;
+    c->auth_block_ms = LB_AUTH_BLOCK_MS;
+    c->match_init_ms = LB_MATCH_INIT_MS;
+    snprintf(c->qbank_path, sizeof(c->qbank_path), "%s", GE_QBANK_PATH);
+    c->tick_ms = c->match_ms = c->move_cooldown_ms = -1;      /* -1 = dùng mặc định trong game_config.h (0 là giá trị hợp lệ cho cooldown) */
 }
 
 /* ---------- workers ---------- */
-static WorkerSlot *spawn_worker(Sup *s, int pending_client_fd) {
-    WorkerSlot *slot = NULL;
-    for (int i = 0; i < s->cfg->max_workers; i++) if (s->slots[i].state == W_FREE) { slot = &s->slots[i]; break; }
+static WorkerSlot *free_slot(Sup *s) {
+    for (int i = 0; i < s->cfg->max_workers; i++) if (s->slots[i].state == W_FREE) return &s->slots[i];
+    return NULL;
+}
+
+static WorkerSlot *find_role(Sup *s, WorkerRole role) {
+    for (int i = 0; i < s->cfg->max_workers; i++) if (s->slots[i].state == W_RUNNING && s->slots[i].role == role) return &s->slots[i];
+    return NULL;
+}
+
+static WorkerSlot *find_match(Sup *s, uint32_t match_id) {
+    for (int i = 0; i < s->cfg->max_workers; i++)
+        if (s->slots[i].state == W_RUNNING && s->slots[i].role == WR_MATCH && s->slots[i].match_id == match_id) return &s->slots[i];
+    return NULL;
+}
+
+static WorkerSlot *spawn_worker(Sup *s, WorkerRole role, uint32_t room_id, int pending_client_fd) {
+    WorkerSlot *slot = free_slot(s);
     if (!slot) return NULL;
     int sv[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) < 0) { slog("socketpair: %s", strerror(errno)); return NULL; }
-    uint32_t match_id = s->next_match++;
+    uint32_t match_id = role == WR_LOBBY ? 0 : s->next_match++;
+    WorkerSpec spec = { role, match_id, room_id, role == WR_LOBBY ? s->cfg->max_clients : role == WR_MATCH ? LB_ROOM_CAP : s->cfg->per_worker };
     fflush(NULL);                                            /* no duplicated stdio buffers in the child */
     pid_t pid = fork();
     if (pid < 0) { slog("fork: %s", strerror(errno)); close(sv[0]); close(sv[1]); return NULL; }
@@ -91,16 +127,18 @@ static WorkerSlot *spawn_worker(Sup *s, int pending_client_fd) {
         for (int i = 0; i < s->cfg->max_workers; i++) if (s->slots[i].ctl >= 0) close(s->slots[i].ctl);
         free(s->pfds); free(s->who); free(s->slots);            /* the child's copies of the supervisor's heap: it never returns there */
 #ifdef __SANITIZE_ADDRESS__
-        exit(worker_run(s->cfg, match_id, sv[1]));              /* sanitizer builds: run atexit so LeakSanitizer also checks the worker */
+        exit(worker_run(s->cfg, &spec, sv[1]));              /* sanitizer builds: run atexit so LeakSanitizer also checks the worker */
 #else
-        _exit(worker_run(s->cfg, match_id, sv[1]));
+        _exit(worker_run(s->cfg, &spec, sv[1]));
 #endif
     }
     close(sv[1]);
     cq_set_nonblock(sv[0]);
     slot->pid = pid; slot->ctl = sv[0]; slot->match_id = match_id; slot->clients = 0;
-    slot->state = W_RUNNING; slot->empty_since = cq_now_ms();
-    slog("forked match worker %u (pid %d)", match_id, (int)pid);
+    slot->state = W_RUNNING; slot->empty_since = slot->spawn_ms = cq_now_ms();
+    slot->role = role; slot->room_id = room_id; slot->ready = slot->acked = slot->killed = false;
+    static const char *const rn[] = { "match worker", "lobby worker", "match worker" };
+    slog("forked %s %u (pid %d)%s", rn[role], match_id, (int)pid, role == WR_MATCH ? " for a lobby room" : "");
     return slot;
 }
 
@@ -112,6 +150,11 @@ static void slot_release(Sup *s, WorkerSlot *w) {
 }
 
 /* SIGCHLD arrives through the self-pipe; waitpid(WNOHANG) in a loop reaps every exited child (no zombies). */
+static void notify_lobby(Sup *s, IpcType type, uint32_t session, const void *data, size_t len) {
+    WorkerSlot *l = find_role(s, WR_LOBBY);
+    if (l && l->ctl >= 0 && ipc_send_data(l->ctl, type, session, -1, data, len) != 0) slog("could not notify the lobby (%s)", strerror(errno));
+}
+
 static void reap_children(Sup *s) {
     int st;
     pid_t pid;
@@ -121,6 +164,10 @@ static void reap_children(Sup *s) {
             if (w->state != W_FREE && w->pid == pid) {
                 if (WIFEXITED(st)) slog("match worker %u (pid %d) exited with status %d, %d client(s) were attached", w->match_id, (int)pid, WEXITSTATUS(st), w->clients);
                 else slog("match worker %u (pid %d) killed by signal %d, %d client(s) lost", w->match_id, (int)pid, WTERMSIG(st), w->clients);
+                if (w->role == WR_MATCH && s->cfg->mode == MODE_LOBBY && !s->shutting) {
+                    IpcMatchInfo mi = { w->room_id, w->match_id, (uint32_t)pid, w->acked ? 0u : (w->ready ? IPC_FAIL_DIED : IPC_FAIL_INIT) };
+                    notify_lobby(s, w->acked ? IPC_MATCH_ENDED : IPC_MATCH_FAIL, 0, &mi, sizeof(mi));
+                } else if (w->role == WR_LOBBY && !s->shutting) slog("the lobby worker is gone: it will be restarted for the next client (rooms and sessions are lost)");
                 slot_release(s, w);
                 break;
             }
@@ -140,9 +187,14 @@ static void send_error_and_close(int fd, CqErrorCode code, const char *text) {
 static int pick_and_send(Sup *s, int cfd, uint32_t session) {
     for (int attempt = 0; attempt < 2; attempt++) {
         WorkerSlot *w = NULL;
-        for (int i = 0; i < s->cfg->max_workers; i++)         /* fill the first worker that has room */
-            if (s->slots[i].state == W_RUNNING && s->slots[i].clients < s->cfg->per_worker) { w = &s->slots[i]; break; }
-        if (!w) w = spawn_worker(s, cfd);
+        if (s->cfg->mode == MODE_LOBBY) {
+            w = find_role(s, WR_LOBBY);                       /* every client starts in the lobby */
+            if (!w) w = spawn_worker(s, WR_LOBBY, 0, cfd);
+        } else {
+            for (int i = 0; i < s->cfg->max_workers; i++)     /* fill the first worker that has room */
+                if (s->slots[i].state == W_RUNNING && s->slots[i].role == WR_ECHO && s->slots[i].clients < s->cfg->per_worker) { w = &s->slots[i]; break; }
+            if (!w) w = spawn_worker(s, WR_ECHO, 0, cfd);
+        }
         if (!w) return -1;
         if (ipc_send(w->ctl, IPC_ASSIGN, session, cfd) == 0) {
             w->clients++; s->total_clients++;
@@ -179,17 +231,74 @@ static void accept_clients(Sup *s) {
     }
 }
 
-static void handle_ctl(Sup *s, WorkerSlot *w) {
-    for (;;) {
-        IpcMsg m; int fd;
-        int r = ipc_recv(w->ctl, &m, &fd);
-        if (r < 0) return;
-        if (fd >= 0) close(fd);
-        if (r == 0) { close(w->ctl); w->ctl = -1; return; }   /* worker closed its end; SIGCHLD follows */
-        if (m.type == IPC_CLIENT_LEFT && w->clients > 0) {
+/* Lobby asked for a match: fork its worker (it reports READY itself). */
+static void handle_match_req(Sup *s, const IpcMatchInfo *req) {
+    WorkerSlot *m = NULL;
+    uint32_t fail = 0;
+    if (s->shutting) fail = IPC_FAIL_BUSY;
+    else if (!free_slot(s)) fail = IPC_FAIL_BUSY;
+    else if (!(m = spawn_worker(s, WR_MATCH, req->room_id, -1))) fail = IPC_FAIL_FORK;
+    if (fail) {
+        IpcMatchInfo mi = { req->room_id, 0, 0, fail };
+        notify_lobby(s, IPC_MATCH_FAIL, 0, &mi, sizeof(mi));
+    }
+}
+
+/* One control message from a worker. `fd` (if any) is owned here and must be closed or forwarded. */
+static void sup_on_msg(Sup *s, WorkerSlot *w, IpcMsg *m, int fd) {
+    IpcMatchInfo mi;
+    bool has_mi = m->len >= sizeof(mi);
+    if (has_mi) memcpy(&mi, m->data, sizeof(mi));
+    switch (m->type) {
+    case IPC_CLIENT_LEFT:
+        if (w->clients > 0) {
             w->clients--; s->total_clients--;
             if (w->clients == 0) w->empty_since = cq_now_ms();
         }
+        if (w->role == WR_MATCH) notify_lobby(s, IPC_MEMBER_LEFT, m->session, NULL, 0);
+        break;
+    case IPC_MATCH_REQ:
+        if (w->role == WR_LOBBY && has_mi) handle_match_req(s, &mi);
+        break;
+    case IPC_WORKER_READY:
+        if (w->role == WR_MATCH) {
+            w->ready = true;
+            IpcMatchInfo out = { w->room_id, w->match_id, (uint32_t)w->pid, 0 };
+            notify_lobby(s, IPC_MATCH_READY, 0, &out, sizeof(out));
+        }
+        break;
+    case IPC_HANDOFF: case IPC_HANDOFF_DONE: {
+        /* The first field of both payloads is the match id. The descriptor only passes through here. */
+        uint32_t match_id = 0;
+        if (m->len >= 4) memcpy(&match_id, m->data, 4);
+        if (m->type == IPC_HANDOFF_DONE && has_mi) match_id = mi.match_id;
+        WorkerSlot *t = w->role == WR_LOBBY ? find_match(s, match_id) : NULL;
+        if (t && ipc_send_data(t->ctl, (IpcType)m->type, m->session, fd, m->data, m->len) == 0) {
+            if (m->type == IPC_HANDOFF) { if (w->clients > 0) w->clients--; t->clients++; }
+        } else slog("hand-off message %d for match %u could not be forwarded (%s)", m->type, match_id, t ? strerror(errno) : "no such worker");
+        break;
+    }
+    case IPC_HANDOFF_ACK:
+        if (w->role == WR_MATCH) {
+            w->acked = true;
+            IpcMatchInfo out = { w->room_id, w->match_id, (uint32_t)w->pid, 0 };
+            notify_lobby(s, IPC_HANDOFF_ACK, 0, &out, sizeof(out));
+        }
+        break;
+    default: break;
+    }
+    if (fd >= 0) close(fd);                                   /* forwarded copies live on in the receiver */
+}
+
+static void handle_ctl(Sup *s, WorkerSlot *w) {
+    for (;;) {
+        static IpcMsg m;
+        int fd;
+        int r = ipc_recv(w->ctl, &m, &fd);
+        if (r < 0) return;
+        if (r == 0) { close(w->ctl); w->ctl = -1; return; }   /* worker closed its end; SIGCHLD follows */
+        sup_on_msg(s, w, &m, fd);
+        if (w->ctl < 0) return;
     }
 }
 
@@ -230,6 +339,7 @@ int supervisor_run(const ServerConfig *cfg) {
     s.listen_fd = cq_listen_tcp(cfg->bind_ip, cfg->port, cfg->backlog, &port);
     if (s.listen_fd < 0) { slog("cannot listen on %s:%u: %s", cfg->bind_ip, cfg->port, strerror(errno)); return 1; }
     s.spare_fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    if (cfg->mode == MODE_LOBBY && !spawn_worker(&s, WR_LOBBY, 0, -1)) { slog("cannot start the lobby worker"); return 1; }
     printf("LISTENING %u\n", port);                           /* machine-readable: tests and scripts read the port here */
     fflush(stdout);
     slog("listening on %s:%u (max %d workers x %d clients, %d clients total)", cfg->bind_ip, port, cfg->max_workers, cfg->per_worker, cfg->max_clients);
@@ -264,7 +374,13 @@ int supervisor_run(const ServerConfig *cfg) {
             WorkerSlot *w = &s.slots[i];
             if (w->state == W_FREE) continue;
             alive++;
-            if (!s.shutting && w->state == W_RUNNING && w->clients == 0 && now - w->empty_since > cfg->worker_idle_ms) {
+            if (!s.shutting && w->role == WR_MATCH && !w->ready && !w->killed && now - w->spawn_ms > cfg->match_init_ms) {
+                slog("match worker %u did not report READY in %d ms: killing it", w->match_id, cfg->match_init_ms);
+                w->killed = true;
+                kill(w->pid, SIGKILL);                        /* reaped next pass; the lobby is told MATCH_FAIL and rolls the room back */
+            }
+            bool idle_stoppable = w->role == WR_ECHO || (w->role == WR_MATCH && w->acked);   /* the lobby never idles out */
+            if (!s.shutting && idle_stoppable && w->state == W_RUNNING && w->clients == 0 && now - w->empty_since > cfg->worker_idle_ms) {
                 slog("worker %u idle for %d ms: stopping it", w->match_id, cfg->worker_idle_ms);
                 w->state = W_STOPPING;                        /* no new clients from now on, so the STOP cannot race with an ASSIGN */
                 if (w->ctl < 0 || ipc_send(w->ctl, IPC_STOP, 0, -1) != 0) kill(w->pid, SIGTERM);

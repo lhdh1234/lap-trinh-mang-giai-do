@@ -76,3 +76,23 @@ Server-side state conceptually includes match phase/deadline, teams/members/reso
 ## Errors and lifecycle
 
 Malformed frames or unsupported versions receive a protocol error when safe to reply, then close if the stream cannot be recovered. Disconnect removes transport presence but does not silently transfer ownership or change resources; reconnection policy is an open requirement. Worker termination must close client sockets and report completion to supervisor. Signal handlers should set flags or write to a self-pipe, not perform game logic or complex I/O.
+
+## Hiện trạng Phase 3 (đã cài đặt): Authentication & Lobby
+
+Chi tiết: `LOBBY_DESIGN.md`. Ranh giới được giữ nguyên:
+
+- **Network:** `worker.c` (lõi poll/framing dùng chung), `supervisor.c`, `ipc.c`. Không biết luật.
+- **Logic lobby (không phải luật chơi):** `rooms.c` (phòng/đội/Ready, thuần, không I/O), `accounts.c` (SQLite + Argon2id), `lobby.c` (session, lệnh, máy trạng thái bắt đầu trận), `match.c` (bootstrap).
+- **Client:** `client_model.c` (mô hình thuần, dùng chung UI và test) → `ui_client.c` (màn hình + bàn phím) → renderer Phase 1 (không đổi trừ hai dòng header). UI không chứa luật.
+- Server có hai chế độ: `--mode lobby` (mặc định) và `--mode echo` (Phase 2, để hồi quy). Tiến trình: 1 supervisor, 1 Lobby Worker, N Match Worker.
+- Mọi thông số (đội, sức chứa, giới hạn nhập, timeout chuyển giao) ở `lobby_config.h`.
+
+## Hiện trạng Phase 4 (đã cài đặt): Game Engine
+
+Chi tiết: `GAME_ENGINE_DESIGN.md`. Ranh giới:
+
+- **Luật chơi chỉ ở server:** `game.c` (engine thuần, không I/O, thời gian là tham số), `qbank.c` (nạp ngân hàng câu hỏi), `game_config.h` (mọi thông số). `match.c` là lớp dán mạng↔engine: lấy danh tính từ kết nối, gọi `game_advance` trước mỗi lệnh, phát broadcast.
+- **Mã dùng chung hai phía:** `game_map.c` (tọa độ logic của 9 địa điểm, kiểm tra bước đi hợp lệ — dùng cho server và để UI không phải ghi cứng), `game_proto.c` (codec payload + `gp_rank`), `wire.h` (hàm đọc/ghi big-endian tách từ `lobby_proto.c`).
+- **Client:** `client_model.c` mở rộng để phản chiếu snapshot/delta (không luật) → `ui_client.c` đổi phím thành yêu cầu (`MOVE_REQUEST`, `INTERACT_REQUEST`, `QUIZ_ANSWER`) và chuyển dữ liệu server thành `UIGame` → renderer chỉ vẽ `UIGame`. `UIState.game == NULL` trong `make ui-demo` nên bản mock không đổi.
+- **Thời gian:** `WorkerOps.next_deadline` đưa hạn kế tiếp vào poll timeout của lõi Phase 2 (không thread, không sleep).
+- **State ownership:** một `Game` cho một Match Worker; server là nguồn sự thật duy nhất; client chỉ gửi *ý định* (ô đích, lựa chọn), server kiểm tra tất cả.

@@ -1,2 +1,6 @@
 /build/
 *.core
+/.deps/
+/data/
+*.db
+*.db-journal
