@@ -21,7 +21,7 @@ typedef struct {
     ServerMode mode;
     char db_path[256];             /* accounts database (MODE_LOBBY) */
     bool pw_fast;                  /* minimum Argon2id cost: TESTS ONLY */
-    int auth_fail_limit, auth_window_ms, auth_block_ms;
+    int auth_fail_limit, auth_window_ms, auth_block_ms, register_limit;
     int match_init_ms;             /* how long the supervisor waits for a new match worker to report READY */
     /* Phase 4: Game Engine. 0 = mặc định của game_config.h; chỉ test mới đổi (chu kỳ/giờ trận rút ngắn để khỏi chờ 4 giờ). */
     int tick_ms, match_ms, move_cooldown_ms;

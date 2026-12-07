@@ -16,13 +16,20 @@
 #include <string.h>
 #include <unistd.h>
 
-typedef struct { uint32_t user_id; uint8_t team; char name[LB_USER_MAX + 1]; uint32_t last_req; } Member;   /* last_req: id của lệnh game gần nhất đã nhận */
+typedef struct {
+    uint32_t user_id; uint8_t team; char name[LB_USER_MAX + 1];
+    uint32_t last_req;                 /* id của lệnh gần nhất đã nhận: phải tăng nghiêm ngặt */
+    int64_t chat_t[GE_CHAT_BURST];     /* thời điểm các tin chat gần nhất (cửa sổ trượt chống spam) */
+    int chat_i;
+    int64_t last_resync_ms;
+} Member;
 typedef struct {
     int adopted;
     bool started, had_clients;
     int64_t born_ms;
     Game game;
     bool game_ok, finish_sent;
+    uint32_t pub;                  /* phiên bản CÔNG KHAI của trận: tăng đúng 1 cho mỗi sự kiện broadcast (xem PROTOCOL.md) */
     int64_t next_sync_ms;
 } Match;
 #define M(w) ((Match *)(w)->app)
@@ -89,10 +96,10 @@ static uint32_t next_tick_in(const Game *g, int64_t now) {
     return g->state == GS_RUNNING ? clamp_ms(g->next_tick_ms - now) : 0;
 }
 
-static size_t pack_snapshot(const Game *g, int64_t now, uint8_t *out, size_t cap) {
+static size_t pack_snapshot(const Game *g, uint32_t pub, int64_t now, uint8_t *out, size_t cap) {
     GpSnapshot s;
     memset(&s, 0, sizeof(s));
-    s.version = g->version; s.state = (uint8_t)g->state;
+    s.version = pub; s.state = (uint8_t)g->state;
     s.remaining_ms = clamp_ms(game_remaining_ms(g, now)); s.next_tick_ms = next_tick_in(g, now); s.ticks = g->ticks_done;
     for (int t = 0; t < LB_TEAMS; t++) {
         for (int r = 0; r < RES_COUNT; r++) s.res[t][r] = g->res[t][r];
@@ -115,7 +122,7 @@ static size_t pack_snapshot(const Game *g, int64_t now, uint8_t *out, size_t cap
 static void send_resources(Worker *w, const Game *g) {
     GpResources r;
     memset(&r, 0, sizeof(r));
-    r.version = g->version; r.tick_no = g->ticks_done;
+    r.version = ++M(w)->pub; r.tick_no = g->ticks_done;
     for (int t = 0; t < LB_TEAMS; t++) for (int k = 0; k < RES_COUNT; k++) r.res[t][k] = g->res[t][k];
     uint8_t b[128];
     size_t n = gp_pack_resources(b, sizeof(b), &r);
@@ -124,7 +131,7 @@ static void send_resources(Worker *w, const Game *g) {
 
 static void send_time_sync(Worker *w, int64_t now) {
     Match *m = M(w);
-    GpTimeSync t = { m->game.version, clamp_ms(game_remaining_ms(&m->game, now)), next_tick_in(&m->game, now), (uint8_t)m->game.state };
+    GpTimeSync t = { m->pub, clamp_ms(game_remaining_ms(&m->game, now)), next_tick_in(&m->game, now), (uint8_t)m->game.state };
     uint8_t b[32];
     size_t n = gp_pack_time_sync(b, sizeof(b), &t);
     broadcast(w, CQ_MATCH_TIME_SYNC, b, n);
@@ -133,7 +140,7 @@ static void send_time_sync(Worker *w, int64_t now) {
 
 static void send_castle(Worker *w, int c, int reason) {
     const GameCastle *cs = &M(w)->game.castle[c];
-    GpCastleUpdate u = { M(w)->game.version, (uint8_t)c, (uint8_t)(cs->owner + 1), cs->item < 0 ? GP_NO_ITEM : (uint8_t)cs->item, cs->def, cs->version, (uint8_t)reason };
+    GpCastleUpdate u = { ++M(w)->pub, (uint8_t)c, (uint8_t)(cs->owner + 1), cs->item < 0 ? GP_NO_ITEM : (uint8_t)cs->item, cs->def, cs->version, (uint8_t)reason };
     uint8_t b[32];
     broadcast(w, CQ_CASTLE_STATE_UPDATED, b, gp_pack_castle_update(b, sizeof(b), &u));
 }
@@ -175,7 +182,7 @@ static void send_finished(Worker *w) {
     const Game *g = &m->game;
     GpFinished f;
     memset(&f, 0, sizeof(f));
-    f.version = g->version; f.ticks = g->ticks_done; f.n = LB_TEAMS;
+    f.version = ++m->pub; f.ticks = g->ticks_done; f.n = LB_TEAMS;
     int order[LB_TEAMS];
     game_rank(g, order);
     for (int i = 0; i < LB_TEAMS; i++) {
@@ -238,7 +245,7 @@ static void start_match(Worker *w, uint32_t expected) {
     m->next_sync_ms = now + GE_TIME_SYNC_MS;
     uint8_t bb[1024], sb[1024];
     size_t blen = lb_pack_bootstrap(bb, sizeof(bb), &boot);
-    size_t slen = pack_snapshot(&m->game, now, sb, sizeof(sb));
+    size_t slen = pack_snapshot(&m->game, m->pub, now, sb, sizeof(sb));
     for (int i = 0; i < w->nconns; i++) {
         Conn *c = w->conns[i];
         Member *mem = c->app;
@@ -300,10 +307,10 @@ static void do_move(Worker *w, Conn *c, uint32_t req, const uint8_t *pl, size_t 
     if (!gp_unpack_move_request(pl, n, &x, &y)) { conn_reply_error(w, c, req, CQ_E_INVALID_INPUT, "bad move request"); return; }
     GameErr e = game_move(&m->game, mem->user_id, x, y, cq_now_ms());
     if (e != GE_OK) { conn_reply_error(w, c, req, map_err(e), game_err_text(e)); return; }
-    GpMoveResult r = { m->game.version, (uint8_t)x, (uint8_t)y };
+    GpMoveResult r = { m->pub, (uint8_t)x, (uint8_t)y };
     uint8_t b[32];
     send_one(c, CQ_MOVE_RESULT, req, b, gp_pack_move_result(b, sizeof(b), &r));
-    GpPlayerMoved pm = { m->game.version, mem->user_id, (uint8_t)x, (uint8_t)y, 1 };
+    GpPlayerMoved pm = { ++m->pub, mem->user_id, (uint8_t)x, (uint8_t)y, 1 };
     broadcast(w, CQ_PLAYER_MOVED, b, gp_pack_player_moved(b, sizeof(b), &pm));
 }
 
@@ -341,7 +348,7 @@ static void do_answer(Worker *w, Conn *c, uint32_t req, const uint8_t *pl, size_
         logger_log(w->lg, LOG_INFO, "match %u: team %u captured castle C%d (answered by '%s')", w->spec.id, mem->team, c + 1, mem->name);
     }
     if (a.granted) {
-        GpRight rt = { m->game.version, (uint8_t)(mem->team - 1), a.mine, a.res, 1 };
+        GpRight rt = { ++m->pub, (uint8_t)(mem->team - 1), a.mine, a.res, 1 };
         broadcast(w, CQ_MINING_RIGHT_UPDATED, b, gp_pack_right(b, sizeof(b), &rt));
         logger_log(w->lg, LOG_INFO, "match %u: team %u now mines %s of mine M%d (answered by '%s')", w->spec.id, mem->team,
                    a.res == RES_WOOD ? "wood" : a.res == RES_STONE ? "stone" : "iron", a.mine + 1, mem->name);
@@ -399,11 +406,51 @@ static void do_attack(Worker *w, Conn *c, uint32_t req, const uint8_t *pl, size_
                item_catalog[r.weapon].name, r.atk, r.def_before, r.destroyed ? "defence destroyed" : "held");
 }
 
+/* Chat đội: danh tính và đội lấy từ kết nối; nội dung được kiểm tra; chỉ gửi cho cùng đội trong cùng trận. */
+static void do_chat(Worker *w, Conn *c, uint32_t req, const uint8_t *pl, size_t n) {
+    Match *m = M(w);
+    Member *mem = c->app;
+    char text[GE_CHAT_MAX_BYTES + 1];
+    if (m->game.state != GS_RUNNING) { conn_reply_error(w, c, req, CQ_E_GAME_OVER, "chat is closed: the match is over"); return; }
+    if (!gp_unpack_chat_send(pl, n, text, sizeof(text))) { conn_reply_error(w, c, req, CQ_E_INVALID_INPUT, "invalid chat message"); return; }
+    int64_t now = cq_now_ms();
+    if (mem->chat_t[mem->chat_i] && now - mem->chat_t[mem->chat_i] < GE_CHAT_WINDOW_MS) {     /* ô cũ nhất vẫn trong cửa sổ = đã đủ GE_CHAT_BURST tin */
+        conn_reply_error(w, c, req, CQ_E_RATE_LIMITED, "chat rate limit: wait a few seconds");
+        return;
+    }
+    mem->chat_t[mem->chat_i] = now;
+    mem->chat_i = (mem->chat_i + 1) % GE_CHAT_BURST;
+    GpChat msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.team = mem->team; msg.user_id = mem->user_id; msg.at_s = (uint32_t)((now - m->game.start_ms) / 1000);
+    snprintf(msg.name, sizeof(msg.name), "%s", mem->name);
+    snprintf(msg.text, sizeof(msg.text), "%s", text);
+    uint8_t b[320];
+    size_t len = gp_pack_chat_message(b, sizeof(b), &msg);
+    for (int i = 0; i < w->nconns; i++) {                          /* chỉ cùng đội; mã hóa một lần, gửi nhiều lần */
+        Conn *o = w->conns[i];
+        const Member *om = o->app;
+        if (om && !o->dead && om->team == mem->team) send_one(o, CQ_CHAT_MESSAGE, o == c ? req : 0, b, len);   /* người gửi nhận bản đã chuẩn hóa làm ack */
+    }
+}
+
+/* Đồng bộ lại: gửi snapshot hiện tại (đúng phiên bản công khai) và kho của đội cho đúng người yêu cầu. */
+static void do_resync(Worker *w, Conn *c, uint32_t req) {
+    Match *m = M(w);
+    Member *mem = c->app;
+    int64_t now = cq_now_ms();
+    if (mem->last_resync_ms && now - mem->last_resync_ms < GE_RESYNC_MIN_MS) { conn_reply_error(w, c, req, CQ_E_RATE_LIMITED, "resync too frequent"); return; }
+    mem->last_resync_ms = now;
+    uint8_t sb[1024];
+    send_one(c, CQ_GAME_SNAPSHOT, req, sb, pack_snapshot(&m->game, m->pub, now, sb, sizeof(sb)));
+    send_inventory(w, c, mem->team - 1);
+}
+
 static void match_on_frame(Worker *w, Conn *c, const CqHeader *h, const uint8_t *pl) {
     Match *m = M(w);
     bool game_cmd = h->type == CQ_MOVE_REQUEST || h->type == CQ_INTERACT_REQUEST || h->type == CQ_QUIZ_ANSWER ||
                     h->type == CQ_SHOP_BUY_REQUEST || h->type == CQ_DEFENSE_BUILD_REQUEST || h->type == CQ_DEFENSE_REMOVE_REQUEST ||
-                    h->type == CQ_ATTACK_REQUEST;
+                    h->type == CQ_ATTACK_REQUEST || h->type == CQ_CHAT_SEND || h->type == CQ_STATE_RESYNC_REQUEST;
     if (!game_cmd || !m->game_ok || !c->app) {
         conn_reply_error(w, c, h->request_id, CQ_E_BAD_STATE, "lobby commands are not available during a match");
         return;
@@ -423,6 +470,8 @@ static void match_on_frame(Worker *w, Conn *c, const CqHeader *h, const uint8_t 
     case CQ_DEFENSE_BUILD_REQUEST: do_build(w, c, h->request_id, pl, h->payload_len, false); break;
     case CQ_DEFENSE_REMOVE_REQUEST: do_build(w, c, h->request_id, pl, h->payload_len, true); break;
     case CQ_ATTACK_REQUEST: do_attack(w, c, h->request_id, pl, h->payload_len); break;
+    case CQ_CHAT_SEND: do_chat(w, c, h->request_id, pl, h->payload_len); break;
+    case CQ_STATE_RESYNC_REQUEST: do_resync(w, c, h->request_id); break;
     default: do_answer(w, c, h->request_id, pl, h->payload_len); break;
     }
 }
@@ -432,7 +481,7 @@ static void match_on_close(Worker *w, Conn *c) {
     Member *mem = c->app;
     if (mem && m && m->game_ok) {
         game_set_connected(&m->game, mem->user_id, false);
-        GpPlayerMoved pm = { m->game.version, mem->user_id, 0, 0, 0 };
+        GpPlayerMoved pm = { ++m->pub, mem->user_id, 0, 0, 0 };
         const GamePlayer *p = game_player(&m->game, mem->user_id);
         if (p) { pm.x = p->x; pm.y = p->y; }
         uint8_t b[32];

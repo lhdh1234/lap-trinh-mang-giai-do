@@ -72,7 +72,7 @@ static void parse_frames(NetClient *c) {
         case CQ_MATCH_STARTED: case CQ_MATCH_BOOTSTRAP: case CQ_SERVER_EVENT:
         case CQ_GAME_SNAPSHOT: case CQ_MOVE_RESULT: case CQ_PLAYER_MOVED: case CQ_QUIZ_DATA: case CQ_QUIZ_RESULT:
         case CQ_MINING_RIGHT_UPDATED: case CQ_RESOURCE_UPDATED: case CQ_MATCH_TIME_SYNC: case CQ_MATCH_FINISHED:
-        case CQ_ITEM_CATALOG: case CQ_SHOP_BUY_RESULT: case CQ_INVENTORY_STATE: case CQ_DEFENSE_BUILD_RESULT: case CQ_ATTACK_RESULT: case CQ_CASTLE_STATE_UPDATED: break;
+        case CQ_ITEM_CATALOG: case CQ_SHOP_BUY_RESULT: case CQ_INVENTORY_STATE: case CQ_DEFENSE_BUILD_RESULT: case CQ_ATTACK_RESULT: case CQ_CASTLE_STATE_UPDATED: case CQ_CHAT_MESSAGE: break;
         default: fail(c, "unexpected message type from server"); return;
         }
         push_event(c, &h, pl);

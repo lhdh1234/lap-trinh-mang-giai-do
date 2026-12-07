@@ -84,6 +84,7 @@ void server_config_defaults(ServerConfig *c) {
     c->mode = MODE_LOBBY;
     snprintf(c->db_path, sizeof(c->db_path), "%s", LB_DEFAULT_DB);
     c->auth_fail_limit = LB_AUTH_FAIL_LIMIT;
+    c->register_limit = LB_REGISTER_LIMIT;
     c->auth_window_ms = LB_AUTH_WINDOW_MS;
     c->auth_block_ms = LB_AUTH_BLOCK_MS;
     c->match_init_ms = LB_MATCH_INIT_MS;

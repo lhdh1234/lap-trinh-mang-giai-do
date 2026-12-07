@@ -58,15 +58,31 @@ int64_t cl_remaining_ms(const Client *c, int64_t now) {
     return r < 0 ? 0 : r;
 }
 
+/* Kiểm tra phiên bản công khai của một sự kiện broadcast. true = áp dụng. TCP giữ thứ tự nên cũ hơn chỉ xảy ra khi có lỗi; sự kiện riêng tư
+ * (kho, kết quả lệnh) không mang phiên bản này nên không bao giờ tạo "lệch" giả. */
+static bool take_pub(Client *c, uint32_t v) {
+    if (!c->have_snapshot) return false;
+    if (v <= c->pub) { c->ver_stale++; return false; }
+    if (v > c->pub + 1) { c->ver_gaps++; c->need_resync = true; }
+    c->pub = v;
+    return true;
+}
+
 static void apply_game(Client *c, const NcEvent *e) {
     int64_t now = cq_now_ms();
     switch (e->type) {
     case CQ_GAME_SNAPSHOT:
-        if (gp_unpack_snapshot(e->payload, e->plen, &c->snap)) { c->have_snapshot = true; c->snapshot_n++; c->time_at_ms = now; }
+        {   /* snapshot thay thế TOÀN BỘ trạng thái trong một lần (UI chỉ vẽ sau khi drain xong) và không bao giờ lùi phiên bản */
+            GpSnapshot sn;
+            if (!gp_unpack_snapshot(e->payload, e->plen, &sn)) break;
+            if (c->have_snapshot && sn.version < c->pub) { c->ver_stale++; break; }
+            if (c->have_snapshot) c->resyncs++;
+            c->snap = sn; c->pub = sn.version; c->have_snapshot = true; c->snapshot_n++; c->time_at_ms = now; c->need_resync = false;
+        }
         break;
     case CQ_PLAYER_MOVED: {
         GpPlayerMoved m;
-        if (!c->have_snapshot || !gp_unpack_player_moved(e->payload, e->plen, &m)) break;
+        if (!c->have_snapshot || !gp_unpack_player_moved(e->payload, e->plen, &m) || !take_pub(c, m.version)) break;
         GpPlayer *p = find_player(c, m.user_id);
         if (p) { p->x = m.x; p->y = m.y; p->connected = m.connected; }
         c->snap.version = m.version;
@@ -85,7 +101,7 @@ static void apply_game(Client *c, const NcEvent *e) {
         break;
     case CQ_MINING_RIGHT_UPDATED: {
         GpRight r;
-        if (!c->have_snapshot || !gp_unpack_right(e->payload, e->plen, &r) || r.team >= LB_TEAMS || r.mine >= GM_MINES || r.res >= GE_MINE_RES) break;
+        if (!c->have_snapshot || !gp_unpack_right(e->payload, e->plen, &r) || r.team >= LB_TEAMS || r.mine >= GM_MINES || r.res >= GE_MINE_RES || !take_pub(c, r.version)) break;
         uint32_t bit = 1u << (r.mine * GE_MINE_RES + r.res);
         if (r.active) c->snap.rights[r.team] |= bit; else c->snap.rights[r.team] &= ~bit;
         c->snap.version = r.version;
@@ -95,7 +111,7 @@ static void apply_game(Client *c, const NcEvent *e) {
     }
     case CQ_RESOURCE_UPDATED: {
         GpResources r;
-        if (!c->have_snapshot || !gp_unpack_resources(e->payload, e->plen, &r)) break;
+        if (!c->have_snapshot || !gp_unpack_resources(e->payload, e->plen, &r) || !take_pub(c, r.version)) break;
         for (int t = 0; t < LB_TEAMS; t++) {
             char d[96] = "";
             for (int k = 0; k < 4; k++) {
@@ -118,7 +134,7 @@ static void apply_game(Client *c, const NcEvent *e) {
         break;
     }
     case CQ_MATCH_FINISHED:
-        if (gp_unpack_finished(e->payload, e->plen, &c->finished)) {
+        if (gp_unpack_finished(e->payload, e->plen, &c->finished) && take_pub(c, c->finished.version)) {
             c->have_finished = true; c->finished_n++;
             c->snap.state = 2; c->snap.remaining_ms = 0; c->have_quiz = false;
             logf_(c, "Trận đấu kết thúc");
@@ -153,7 +169,7 @@ static void apply_game(Client *c, const NcEvent *e) {
         break;
     case CQ_CASTLE_STATE_UPDATED: {
         GpCastleUpdate u;
-        if (!c->have_snapshot || !gp_unpack_castle_update(e->payload, e->plen, &u) || u.castle >= GM_CASTLES || u.owner > LB_TEAMS) break;
+        if (!c->have_snapshot || !gp_unpack_castle_update(e->payload, e->plen, &u) || u.castle >= GM_CASTLES || u.owner > LB_TEAMS || !take_pub(c, u.version)) break;
         c->snap.castle[u.castle] = (GpCastle){ u.owner, u.item, u.def, u.cversion };
         c->snap.version = u.version;
         c->castle_update = u;
@@ -162,6 +178,14 @@ static void apply_game(Client *c, const NcEvent *e) {
         else if (u.reason == GP_CASTLE_BUILT) logf_(c, "Đội %d xây %s tại C%d", u.owner, cl_item_name(c, u.item), u.castle + 1);
         else if (u.reason == GP_CASTLE_DESTROYED) logf_(c, "Phòng thủ C%d bị phá", u.castle + 1);
         else logf_(c, "Đội %d phá bỏ phòng thủ C%d", u.owner, u.castle + 1);
+        break;
+    }
+    case CQ_CHAT_MESSAGE: {
+        GpChat m;
+        if (!gp_unpack_chat_message(e->payload, e->plen, &m)) break;
+        if (c->nchat == GE_CHAT_HISTORY) { memmove(&c->chat[0], &c->chat[1], sizeof(c->chat[0]) * (GE_CHAT_HISTORY - 1)); c->nchat--; }
+        c->chat[c->nchat++] = m;
+        c->chat_n++;
         break;
     }
     case CQ_MOVE_RESULT: break;
@@ -227,7 +251,7 @@ static void apply(Client *c, const NcEvent *e) {
     case CQ_GAME_SNAPSHOT: case CQ_PLAYER_MOVED: case CQ_QUIZ_DATA: case CQ_QUIZ_RESULT: case CQ_MINING_RIGHT_UPDATED:
     case CQ_RESOURCE_UPDATED: case CQ_MATCH_TIME_SYNC: case CQ_MATCH_FINISHED: case CQ_MOVE_RESULT:
     case CQ_ITEM_CATALOG: case CQ_SHOP_BUY_RESULT: case CQ_INVENTORY_STATE: case CQ_DEFENSE_BUILD_RESULT: case CQ_ATTACK_RESULT:
-    case CQ_CASTLE_STATE_UPDATED:
+    case CQ_CASTLE_STATE_UPDATED: case CQ_CHAT_MESSAGE:
         apply_game(c, e);
         break;
     case CQ_DISCONNECT: {
@@ -330,6 +354,15 @@ uint32_t cl_buy(Client *c, int item, int qty) {
 uint32_t cl_build(Client *c, int item) { uint8_t b = (uint8_t)item; return send_type(c, CQ_DEFENSE_BUILD_REQUEST, &b, 1); }
 uint32_t cl_remove_defense(Client *c) { return send_type(c, CQ_DEFENSE_REMOVE_REQUEST, NULL, 0); }
 uint32_t cl_attack(Client *c, int weapon) { uint8_t b = (uint8_t)weapon; return send_type(c, CQ_ATTACK_REQUEST, &b, 1); }
+uint32_t cl_chat(Client *c, const char *text) {
+    uint8_t b[GE_CHAT_MAX_BYTES + 4];
+    size_t n = gp_pack_chat_send(b, sizeof(b), text);
+    return n ? send_type(c, CQ_CHAT_SEND, b, n) : 0;
+}
+uint32_t cl_resync(Client *c) { c->last_resync_ms = cq_now_ms(); return send_type(c, CQ_STATE_RESYNC_REQUEST, NULL, 0); }
+void cl_service(Client *c) {
+    if (c->need_resync && c->nc.state == NC_READY && cq_now_ms() - c->last_resync_ms >= GE_RESYNC_MIN_MS + 100) { cl_resync(c); c->need_resync = false; }
+}
 uint32_t cl_answer(Client *c, int choice) {
     if (!c->have_quiz) return 0;
     uint8_t b[8];

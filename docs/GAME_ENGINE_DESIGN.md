@@ -89,3 +89,7 @@ Chi tiết và liên kết với điểm mở: `REQUIREMENTS.md` "Quyết địn
 ## 12. Mở rộng Phase 5 (Castle & Combat)
 
 Chi tiết: `COMBAT_DESIGN.md`. Engine thêm `GameCastle` (chủ, phòng thủ, câu hỏi khó, version), `Game.inv[team][item]` (kho chung đội), `game_buy/game_build/game_remove_defense/game_attack`; `game_interact/game_answer` rẽ sang nhánh lâu đài khi người chơi đứng ở C1–C3. `castle_changed` tăng version và hủy mọi phiên quiz của lâu đài đó, nên phiên cũ không thể chiếm lâu đài sau khi chủ/phòng thủ đổi. `pay_tick` cộng vàng cho chủ lâu đài (không hồi tố). Mọi lệnh là giao dịch nguyên tử trong luồng đơn của Match Worker; lỗi không đổi state. Test engine: `tests/test_combat.c` (đồng hồ giả); TCP: `tests/test_combat_net.c`.
+
+
+## 13. Phase 6 (đồng bộ nhiều người)
+Engine `game.c` không đổi luật. Lớp mạng thêm phiên bản công khai, chat và resync (`MULTIPLAYER_DESIGN.md`). Bất biến (không âm/tràn, một chủ lâu đài, không nhân đôi) được test qua TCP với 9 người và lệnh dồn dập quanh hạn trận; sau khi trận kết thúc trạng thái đóng băng và `MATCH_FINISHED` gửi đúng một lần.

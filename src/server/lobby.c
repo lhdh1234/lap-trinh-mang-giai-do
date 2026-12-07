@@ -131,7 +131,7 @@ static void do_register(Worker *w, Conn *c, Session *s, uint32_t req, const uint
     if (s->user_id) { conn_reply_error(w, c, req, CQ_E_ALREADY_AUTHENTICATED, "log out before registering another account"); return; }
     int64_t now = cq_now_ms();
     IpRate *rt = rate_get(l, c, now, w->cfg->auth_window_ms);
-    if (now < rt->blocked_until || ++rt->regs > LB_REGISTER_LIMIT) { conn_reply_error(w, c, req, CQ_E_RATE_LIMITED, "too many attempts, try again later"); return; }
+    if (now < rt->blocked_until || ++rt->regs > w->cfg->register_limit) { conn_reply_error(w, c, req, CQ_E_RATE_LIMITED, "too many attempts, try again later"); return; }
     char user[LB_USER_MAX + 1], pass[LB_PASS_MAX + 1];
     size_t ul, plen;
     if (!lb_unpack_credentials(pl, n, user, pass, &ul, &plen)) { conn_reply_error(w, c, req, CQ_E_INVALID_INPUT, "malformed request"); return; }

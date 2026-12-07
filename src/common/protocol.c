@@ -1,5 +1,6 @@
 #include "conquest/protocol.h"
 #include "conquest/lobby_config.h"
+#include "conquest/game_config.h"
 #include <string.h>
 
 void cq_header_encode(uint8_t out[CQ_HDR_LEN], uint8_t type, uint32_t request_id, uint32_t payload_len) {
@@ -73,6 +74,9 @@ bool cq_payload_valid(uint8_t type, const uint8_t *payload, size_t len) {
     case CQ_DEFENSE_REMOVE_REQUEST: return len == 0;
     case CQ_ATTACK_RESULT: return len == 11;
     case CQ_CASTLE_STATE_UPDATED: return len == 16;
+    case CQ_CHAT_SEND: return len >= 1 && len <= 256;                 /* chi tiết (độ dài/UTF-8/điều khiển) do server kiểm tra và trả INVALID_INPUT, không đóng kết nối */
+    case CQ_CHAT_MESSAGE: return len >= 12 && len <= 10 + LB_USER_MAX + 1 + GE_CHAT_MAX_BYTES + 1;
+    case CQ_STATE_RESYNC_REQUEST: return len == 0;
     default:            return false;
     }
 }
@@ -94,7 +98,7 @@ const char *cq_type_name(uint8_t type) {
         "PLAYER_MOVED", "INTERACT_REQUEST", "QUIZ_DATA", "QUIZ_ANSWER", "QUIZ_RESULT", "MINING_RIGHT_UPDATED",
         "RESOURCE_UPDATED", "MATCH_TIME_SYNC", "MATCH_FINISHED", "ITEM_CATALOG", "SHOP_BUY_REQUEST", "SHOP_BUY_RESULT",
         "INVENTORY_STATE", "DEFENSE_BUILD_REQUEST", "DEFENSE_BUILD_RESULT", "DEFENSE_REMOVE_REQUEST", "ATTACK_REQUEST", "ATTACK_RESULT",
-        "CASTLE_STATE_UPDATED" };
+        "CASTLE_STATE_UPDATED", "CHAT_SEND", "CHAT_MESSAGE", "STATE_RESYNC_REQUEST" };
     return type <= CQ_TYPE_MAX ? names[type] : "?";
 }
 

@@ -164,3 +164,16 @@ Cùng framing v1, không có giao thức thứ hai. Bố cục byte: chú thích
 **Quiz lâu đài** dùng lại `INTERACT_REQUEST`/`QUIZ_DATA`/`QUIZ_ANSWER`/`QUIZ_RESULT`: khi đứng ở lâu đài, `INTERACT_REQUEST` mở câu khó; `QUIZ_DATA.mine = 6..8` (C1..C3), `res = 0`; `QUIZ_RESULT.status = 3` nghĩa là đã chiếm lâu đài. **Vàng** dùng `RESOURCE_UPDATED` (chỉ số 3). **MATCH_RESULT = `MATCH_FINISHED`**, mỗi dòng nay là `u8 team, u8 castles, 4×u32 tài nguyên`. `GAME_SNAPSHOT` thêm 3×{u8 owner, u8 item, u32 def, u32 castle_version} ở cuối.
 
 **Mã lỗi mới (37–46), lỗi lệnh có `request_id`, không đóng kết nối:** `NO_CASTLE` (không đứng ở lâu đài), `OWN_CASTLE`, `DEFENDED` (còn phòng thủ nên không quiz chiếm), `NO_DEFENSE`, `NO_ITEM` (kho thiếu), `FUNDS` (quỹ thiếu), `HAS_DEFENSE`, `NOT_OWNER`, `INV_FULL`, `DUPLICATE`. Id/số lượng sai → `INVALID_INPUT`; phiên quiz lâu đài hết hiệu lực (state đổi) → `NO_QUIZ`.
+
+
+# Phase 6: đồng bộ nhiều người (đã cài đặt)
+
+| Type | Tên | Hướng | Payload |
+| --- | --- | --- | --- |
+| 49 | `CHAT_SEND` | C→S | `str text` (u8 độ dài + UTF-8, 1..200 byte) |
+| 50 | `CHAT_MESSAGE` | S→C | `u8 team, u32 user_id, u32 giây_từ_đầu_trận, str name, str text` |
+| 51 | `STATE_RESYNC_REQUEST` | C→S | rỗng; server trả `GAME_SNAPSHOT` + `INVENTORY_STATE` cùng `request_id` |
+
+**Phiên bản công khai.** Mỗi sự kiện công khai broadcast (`PLAYER_MOVED`, `RESOURCE_UPDATED`, `MINING_RIGHT_UPDATED`, `CASTLE_STATE_UPDATED`, `MATCH_FINISHED`) mang phiên bản `pub` tăng đúng 1; `GAME_SNAPSHOT`, `TIME_SYNC`, `MOVE_RESULT` mang `pub` hiện tại. Sự kiện riêng tư (`INVENTORY_STATE`, `QUIZ_*`, `CHAT_MESSAGE`, kết quả lệnh) **không** mang `pub`. Client: `v<=pub` bỏ; `v>pub+1` = thiếu sự kiện → xin resync; snapshot áp dụng nguyên tử. Chi tiết: `MULTIPLAYER_DESIGN.md` §3.
+
+**Chat.** Chỉ gửi cho cùng đội/cùng trận; server gán danh tính; lỗi: `INVALID_INPUT` (UTF-8/điều khiển/rỗng/quá dài), `RATE_LIMITED` (5 tin/10 s), `GAME_OVER` (trận đã kết thúc). Người gửi nhận lại `CHAT_MESSAGE` với `request_id` của mình làm ack. `STATE_RESYNC_REQUEST` tối đa 1 lần/giây/người (`RATE_LIMITED`).

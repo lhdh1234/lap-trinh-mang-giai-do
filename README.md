@@ -76,6 +76,15 @@ Current preview captures:
 - 100×30 pseudo-terminal: [`build/conquest-100x30-preview.png`](build/conquest-100x30-preview.png)
 - Compact 80×24 pseudo-terminal: [`build/conquest-80x24-preview.png`](build/conquest-80x24-preview.png)
 
+## Multiplayer (Phase 6)
+```sh
+make test-multiplayer              # 9 người / 3 đội, chat đội, phiên bản + resync, ngắt kết nối, lệnh quanh hạn trận, client chậm
+make test-multiplayer-asan         # cùng bộ test dưới ASan + UBSan
+make stress-game                   # đo gameplay 9/45/99 client (STRESS_CLIENTS="9 45", STRESS_SECONDS=12)
+tools/ui_multiplayer_smoke.sh      # 3 client terminal thật (tmux, Half Block)
+```
+Demo 3 đội × 9 người: chạy server `build/cq_server --port 5555 --tick-ms 30000 --match-ms 1800000`; mở 9 terminal `build/cq_term --host <ip> --port 5555`; mỗi người đăng ký/đăng nhập; người 1 tạo phòng, 8 người còn lại vào; mỗi đội 3 người chọn đội (T), tất cả Ready (R), chủ phòng Enter để bắt đầu. Trong trận, **Enter** mở chat đội (chỉ đồng đội thấy). Chi tiết: [`docs/MULTIPLAYER_DESIGN.md`](docs/MULTIPLAYER_DESIGN.md).
+
 ## Network core (Phase 2)
 
 Linux/WSL only (POSIX sockets, `poll`, `fork`, `pthread`). The Phase 2 echo server needs nothing beyond `build-essential`; since Phase 3 the server also links SQLite and libsodium (below). `build/cq_server --mode echo` is the exact Phase 2 behaviour.

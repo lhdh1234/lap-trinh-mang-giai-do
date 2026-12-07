@@ -50,7 +50,8 @@ typedef struct {
     uint32_t move_req, game_req;     /* requests awaiting a reply (one move or one quiz request at a time) */
     int64_t move_deadline, game_deadline;
     int last_site;                   /* site the player stood on at the previous frame (-1 = none) */
-    unsigned seen_log;
+    unsigned seen_log, seen_chat, seen_castle;
+    uint32_t chat_req;               /* yêu cầu chat đang chờ phản hồi */
     bool finish_noted;
     bool running;
 } App;
@@ -125,6 +126,7 @@ static void enter_battle(App *a) {
     a->ug.sel = -1; a->ug.qty = 1;
     a->last_site = -1;
     a->seen_log = c->event_log_n;
+    a->seen_chat = c->chat_n; a->seen_castle = c->castle_n; a->chat_req = 0;
     a->finish_noted = false;
     snprintf(a->bs.hdr_match, sizeof(a->bs.hdr_match), "Match #%u", c->match.match_id);
     snprintf(a->bs.hdr_team, sizeof(a->bs.hdr_team), "Team: %s", lb_team_name(c->match.team));
@@ -160,6 +162,7 @@ static void net_update(App *a) {
     if (!a->have_cl) return;
     Client *c = &a->cl;
     cl_keepalive(c, KEEPALIVE_MS);
+    cl_service(c);                                                        /* tự xin snapshot mới khi phát hiện lệch phiên bản */
     if (c->closed || c->nc.state == NC_CLOSED) {
         const char *why = c->event_text[0] ? c->event_text : c->nc.error[0] ? c->nc.error : "connection closed";
         char msg[200];
@@ -506,6 +509,7 @@ static const char *err_vi(int code, const char *fallback) {
     case CQ_E_HAS_DEFENSE: return "Lâu đài đã có phòng thủ: phá bỏ (X) trước khi xây cái mới.";
     case CQ_E_NOT_OWNER: return "Chỉ đội đang sở hữu lâu đài mới được xây/phá bỏ phòng thủ.";
     case CQ_E_INV_FULL: return "Kho của đội đã đầy loại vật phẩm này.";
+    case CQ_E_RATE_LIMITED: return "Gửi quá nhanh, hãy chờ vài giây.";
     case CQ_E_DUPLICATE: return "Yêu cầu trùng lặp bị bỏ qua.";
     default: return fallback;
     }
@@ -569,6 +573,10 @@ static void game_update(App *a) {
             a->game_req = 0;
         }
     }
+    if (a->chat_req && c->reply_req == a->chat_req) {
+        if (c->reply_type == CQ_ERROR) bnote(a, "Chat: %s", c->error_code == CQ_E_INVALID_INPUT ? "tin nhắn không hợp lệ (rỗng, quá dài hoặc có ký tự điều khiển)." : err_vi(c->error_code, c->error_text));
+        a->chat_req = 0;
+    }
     /* 2. server data -> drawable form */
     const GpSnapshot *sn = &c->snap;
     g->my_team = c->match.team >= 1 && c->match.team <= LB_TEAMS ? c->match.team - 1 : 0;
@@ -609,6 +617,24 @@ static void game_update(App *a) {
     for (int i = 0; i < UI_ITEMS; i++) g->inv[i] = c->have_inventory && i < c->inventory.n ? c->inventory.count[i] : 0;
     if (g->qty < 1) g->qty = 1;
     if (g->sel >= g->ncat) g->sel = -1;
+    g->nchat = 0;
+    for (int i = c->nchat > 8 ? c->nchat - 8 : 0; i < c->nchat; i++) {
+        int k = g->nchat++;
+        g->chat[k].team = c->chat[i].team;
+        snprintf(g->chat[k].name, sizeof(g->chat[k].name), "%s", c->chat[i].name);
+        snprintf(g->chat[k].text, sizeof(g->chat[k].text), "%s", c->chat[i].text);
+    }
+    if (c->chat_n != a->seen_chat) {                                      /* tin mới khi cửa sổ chat đang đóng: báo ở Match Log */
+        a->seen_chat = c->chat_n;
+        if (!s->chat_open && c->nchat > 0) bnote(a, "[Chat] %s: %s", c->chat[c->nchat - 1].name, c->chat[c->nchat - 1].text);
+    }
+    if (c->castle_n != a->seen_castle) {                                  /* lâu đài đổi trạng thái: câu đố đang mở cho lâu đài đó hết hiệu lực */
+        a->seen_castle = c->castle_n;
+        if (g->mode == 2 && g->quiz_mine >= GM_MINES && c->castle_update.castle == g->quiz_mine - GM_MINES && !a->game_req) {
+            close_popups(a);
+            bnote(a, "Lâu đài vừa đổi trạng thái: câu đố đã bị hủy. Nhấn Q để kiểm tra lại.");
+        }
+    }
     g->result_n = 0;
     if (c->have_finished)
         for (int i = 0; i < c->finished.n && i < 3; i++) {
@@ -691,6 +717,32 @@ static void key_bag(App *a, wint_t k) {
     }
 }
 
+/* Nhập chat: mọi ký tự đi vào ô nhập (UTF-8); Enter gửi; Esc đóng (xử lý ở key_battle). */
+static void key_chat(App *a, wint_t k) {
+    UIState *s = &a->bs;
+    if (is_enter(k)) {
+        if (s->chat_len && !a->chat_req) {
+            a->chat_req = cl_chat(&a->cl, s->chat);
+            if (!a->chat_req) bnote(a, "Không gửi được tin nhắn.");
+            s->chat_len = 0; s->chat[0] = 0;
+        }
+        return;
+    }
+    if (k == KEY_BACKSPACE || k == 127 || k == 8) {
+        while (s->chat_len > 0) { unsigned char ch = (unsigned char)s->chat[--s->chat_len]; s->chat[s->chat_len] = 0; if ((ch & 0xC0) != 0x80) break; }
+        return;
+    }
+    if (k < 32 || k == 127 || (k >= 0x80 && k <= 0x9F) || k > 0x10FFFF || (k >= KEY_MIN && k <= KEY_MAX)) return;
+    char u[5];
+    int n = k < 0x80 ? (u[0] = (char)k, 1) : k < 0x800 ? (u[0] = (char)(0xC0 | k >> 6), u[1] = (char)(0x80 | (k & 0x3F)), 2)
+          : k < 0x10000 ? (u[0] = (char)(0xE0 | k >> 12), u[1] = (char)(0x80 | (k >> 6 & 0x3F)), u[2] = (char)(0x80 | (k & 0x3F)), 3)
+          : (u[0] = (char)(0xF0 | k >> 18), u[1] = (char)(0x80 | (k >> 12 & 0x3F)), u[2] = (char)(0x80 | (k >> 6 & 0x3F)), u[3] = (char)(0x80 | (k & 0x3F)), 4);
+    if (s->chat_len + (size_t)n >= sizeof(s->chat)) return;
+    memcpy(s->chat + s->chat_len, u, (size_t)n);
+    s->chat_len += (size_t)n;
+    s->chat[s->chat_len] = 0;
+}
+
 static void key_battle(App *a, wint_t k) {
     UIState *s = &a->bs;
     UIGame *g = &a->ug;
@@ -706,6 +758,7 @@ static void key_battle(App *a, wint_t k) {
     if (!c->have_snapshot) return;
     if (popup) {
         if (s->quiz_open) key_quiz(a, k);
+        else if (s->chat_open) key_chat(a, k);
         else if (s->shop_open) key_shop(a, k);
         else if (s->bag_open) key_bag(a, k);
         return;

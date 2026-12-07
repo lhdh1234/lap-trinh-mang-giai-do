@@ -100,3 +100,7 @@ Chi tiết: `GAME_ENGINE_DESIGN.md`. Ranh giới:
 ## Hiện trạng Phase 5 (đã cài đặt): Castle & Combat
 
 Chi tiết: `COMBAT_DESIGN.md`. Ranh giới giữ nguyên: **luật** ở `game.c` + `items.c`/`game_config.h`; **mạng** ở `match.c` (lấy danh tính từ kết nối, chống lặp `request_id`, gửi `INVENTORY_STATE` chỉ cho đúng đội, broadcast `CASTLE_STATE_UPDATED`); **UI** (`client_model.c` → `ui_client.c` → `UIGame` → `renderer.c`/`hires.c`) chỉ phản chiếu dữ liệu server. Danh mục vật phẩm có một nguồn (`items.c`), server gửi cho client. Không có state mock trong client thật; `make ui-demo` vẫn là bản mock độc lập (`UIState.game == NULL`).
+
+
+## Hiện trạng Phase 6 (đã cài đặt): Multiplayer Synchronization
+Không thêm tiến trình/luồng/framework mạng. Trong Match Worker: `Match.pub` (phiên bản công khai), `do_chat`, `do_resync`, `Member` có cửa sổ chat và mốc resync. Client model: `take_pub`, nhận snapshot nguyên tử, vòng chat 30 tin, `cl_service` tự resync. UI: cửa sổ chat đội. Chi tiết: `MULTIPLAYER_DESIGN.md`.

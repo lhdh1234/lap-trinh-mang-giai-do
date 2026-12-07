@@ -47,6 +47,14 @@ typedef struct {
     GpCastleUpdate castle_update;      /* thay đổi lâu đài gần nhất */
     unsigned catalog_n, inventory_n, buy_n, build_n, attack_n, castle_n;
     char log[8][112];                  /* Match Log: dòng mới nhất ở cuối; dựng từ chênh lệch tài nguyên và sự kiện quyền */
+    /* Phase 6: đồng bộ. pub = phiên bản công khai mới nhất đã áp dụng; sự kiện cũ (<= pub) bị bỏ, nhảy cóc (> pub+1) báo cần đồng bộ lại. */
+    uint32_t pub;
+    unsigned ver_gaps, ver_stale, resyncs;    /* thống kê: lần phát hiện lệch, sự kiện cũ bị bỏ, snapshot đồng bộ lại đã áp dụng */
+    bool need_resync;
+    int64_t last_resync_ms;
+    GpChat chat[GE_CHAT_HISTORY];             /* chat đội, mới nhất ở cuối; lịch sử có giới hạn */
+    int nchat;
+    unsigned chat_n;
     bool log_tick[8];                  /* dòng log là sản lượng/tick (không phải sự kiện) */
     int nlog;
     unsigned log_n, event_log_n;       /* event_log_n: số dòng KHÔNG phải tick */
@@ -99,6 +107,9 @@ uint32_t cl_buy(Client *c, int item, int qty);
 uint32_t cl_build(Client *c, int item);
 uint32_t cl_remove_defense(Client *c);
 uint32_t cl_attack(Client *c, int weapon);
+uint32_t cl_chat(Client *c, const char *text);            /* chat đội (server kiểm tra nội dung/tốc độ) */
+uint32_t cl_resync(Client *c);                            /* xin snapshot mới; trả lời thay thế toàn bộ trạng thái một lần */
+void cl_service(Client *c);                               /* gọi mỗi vòng lặp UI: tự gửi yêu cầu đồng bộ lại khi đã phát hiện lệch */
 /* Tên vật phẩm theo catalog server đã gửi ("?" nếu chưa có). */
 const char *cl_item_name(const Client *c, int item);
 /* Vị trí đã biết của người chơi `user_id` (NULL nếu không có). */

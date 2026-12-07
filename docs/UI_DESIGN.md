@@ -74,3 +74,7 @@ WASD hoặc phím mũi tên di chuyển; `Q` mở Quiz khi đang ở mỏ; `F` m
 - **Shop** (`F`, chỉ ở lâu đài): 7 vật phẩm với tên/loại/giá/DEF-ATK/số lượng đang có/đủ-thiếu theo tài nguyên đội; `1–7` mua, `+` đổi 1/5/10. Tất cả từ `ITEM_CATALOG` của server; không trừ tiền cục bộ (số liệu cập nhật khi server phản hồi).
 - **Kho** (`B`): số lượng thật của đội; `1–7` chọn, `Enter` dùng theo ngữ cảnh (công trình → xây, vũ khí → tấn công). **Quiz lâu đài** dùng lại cửa sổ quiz (câu khó, UTF-8). **Match Log:** thông báo kết quả/lỗi bằng tiếng Việt; dòng sản lượng mỗi tick không đè thông báo; lịch sử 8 dòng trong client model.
 - **Kết quả trận:** cửa sổ "KẾT QUẢ TRẬN ĐẤU" với hạng, số lâu đài, vàng/sắt/đá/gỗ; `Esc` rời trận.
+
+
+## Phase 6: UI nhiều người
+`Enter` trên Battlefield mở **CHAT ĐỘI** (popup trung tâm, 8 dòng gần nhất, ô nhập UTF-8; mọi phím là chữ nên không di chuyển nhân vật; `Enter` gửi, `Esc` đóng). Tin mới khi popup đóng hiện ở Match Log. Popup quiz chiếm lâu đài tự đóng khi lâu đài đổi trạng thái. Thông báo `RATE_LIMITED`/`INVALID_INPUT` hiển thị tiếng Việt. Smoke test: `tools/ui_multiplayer_smoke.sh` (3 client tmux Half Block; Sixel không được kiểm tra).

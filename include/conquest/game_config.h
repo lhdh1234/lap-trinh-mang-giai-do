@@ -24,6 +24,13 @@
 #define GE_SHOP_AT_CASTLE  1                        /* 1: chỉ mua khi đứng ở một lâu đài (cửa hàng theo ngữ cảnh lâu đài) */
 #define GE_WEAPON_SPENT_ON_FAIL 1                   /* 1: tấn công hợp lệ nhưng ATK < DEF vẫn tiêu thụ vũ khí */
 
+/* ---- Phase 6: chat đội (chính sách demo, REQUIREMENTS.md "Quyết định tạm thời Phase 6") ---- */
+#define GE_CHAT_MAX_BYTES  200                      /* độ dài tối đa của một tin (UTF-8, tính theo byte) */
+#define GE_CHAT_BURST      5                        /* tối đa 5 tin ... */
+#define GE_CHAT_WINDOW_MS  10000LL                  /* ... trong mỗi 10 giây (chống spam) */
+#define GE_CHAT_HISTORY    30                       /* số tin giữ ở client (lịch sử có giới hạn, không lưu đĩa) */
+#define GE_RESYNC_MIN_MS   1000LL                   /* khoảng cách tối thiểu giữa hai yêu cầu đồng bộ lại của một client */
+
 /* ---- Chính sách demo (Phase 4) ---- */
 #define GE_START_WOOD      0u
 #define GE_START_STONE     0u

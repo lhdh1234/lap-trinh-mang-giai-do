@@ -173,3 +173,7 @@ build/cq_client --port 5555 --name alice     # gõ: ping | echo xin chao | quit
 - **fork an toàn:** chỉ supervisor fork (chưa có luồng nào); worker con tạo luồng logger *sau* fork. Match Worker không thừa kế fd của client khác (đóng trong con).
 - **Hồi phục:** `MATCH_FAIL{FORK|BUSY|INIT|DIED}` → rollback phòng về WAITING; Match Worker chết sau chuyển giao → kernel đóng fd, client thấy EOF, supervisor gửi `MATCH_ENDED`; Lobby chết → supervisor khởi động lại cho client kế tiếp.
 - **Kiểm thử:** `tests/test_lobby.c` (§ trạng thái ở `STATUS.md`): fd supervisor 10→10, lobby 9→9 sau 6 vòng tạo/kết thúc trận; không zombie.
+
+
+## Phase 6: đồng bộ gameplay
+Dùng nguyên vòng `poll`, `OutQ` và timeout Phase 2. Thêm: phiên bản công khai cho delta, resync theo yêu cầu (1/s/người), chat đội mã hóa một lần/gửi nhiều lần chỉ tới cùng đội, giới hạn 5 tin/10 s. Client chậm vẫn chỉ bị đóng riêng kết nối của nó (không làm chậm trận). Đo gameplay bằng `make stress-game` (tách khỏi Echo). Thêm tham số server `--register-limit N` để test tải đăng ký nhiều tài khoản từ một IP (mặc định vẫn `LB_REGISTER_LIMIT` = 20/cửa sổ).

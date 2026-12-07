@@ -99,4 +99,13 @@ size_t gp_pack_time_sync(uint8_t *o, size_t cap, const GpTimeSync *t);
 bool gp_unpack_time_sync(const uint8_t *p, size_t n, GpTimeSync *t);
 size_t gp_pack_finished(uint8_t *o, size_t cap, const GpFinished *f);
 bool gp_unpack_finished(const uint8_t *p, size_t n, GpFinished *f);
+
+/* Phase 6 (xem PROTOCOL.md): CHAT_SEND (C->S) str text; CHAT_MESSAGE (S->C, chỉ cho đội của người gửi) u8 team, u32 user, u32 giây từ đầu trận, str name, str text.
+ * STATE_RESYNC_REQUEST (C->S, rỗng) -> GAME_SNAPSHOT (trả lời, cùng request_id) + INVENTORY_STATE của đội. */
+typedef struct { uint8_t team; uint32_t user_id, at_s; char name[LB_USER_MAX + 1]; char text[GE_CHAT_MAX_BYTES + 1]; } GpChat;
+bool gp_chat_text_ok(const char *s, size_t n);
+size_t gp_pack_chat_send(uint8_t *o, size_t cap, const char *text);
+bool gp_unpack_chat_send(const uint8_t *p, size_t n, char *text, size_t cap);   /* cap >= GE_CHAT_MAX_BYTES + 1 */
+size_t gp_pack_chat_message(uint8_t *o, size_t cap, const GpChat *m);
+bool gp_unpack_chat_message(const uint8_t *p, size_t n, GpChat *m);
 #endif

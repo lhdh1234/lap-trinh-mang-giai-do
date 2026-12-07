@@ -183,3 +183,29 @@ $(BUILD)/test_hires_castle: tests/test_hires_castle.c $(UI_LIB) $(NETHDRS)
 test-hires: $(BUILD)/test_hires_castle
 	$(BUILD)/test_hires_castle
 .PHONY: test-hires
+
+# ---- Phase 6: Multiplayer Synchronization ----
+$(BUILD)/test_multiplayer: tests/test_multiplayer.c tests/net_harness.h src/server/qbank.c src/client/client_model.c src/client/netclient.c $(COMMON) $(NETHDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(NETFLAGS) tests/test_multiplayer.c src/server/qbank.c src/client/client_model.c src/client/netclient.c $(COMMON) -o $@
+# 9 người / 3 đội, chat đội, đồng bộ phiên bản, resync, ngắt kết nối, lệnh quanh hạn trận, client chậm (TCP thật, đồng hồ tăng tốc).
+test-multiplayer: server $(BUILD)/test_multiplayer
+	CQ_SERVER_BIN=$(BUILD)/cq_server $(BUILD)/test_multiplayer
+test-multiplayer-asan:
+	@mkdir -p $(BUILD)/asan
+	$(CC) $(NETFLAGS) $(SAN_ASAN) $(SERVER_SRC) -o $(BUILD)/asan/cq_server $(DEPLIB)
+	$(CC) $(NETFLAGS) $(SAN_ASAN) tests/test_multiplayer.c src/server/qbank.c src/client/client_model.c src/client/netclient.c $(COMMON) -o $(BUILD)/asan/test_multiplayer
+	CQ_SERVER_BIN=$(BUILD)/asan/cq_server $(BUILD)/asan/test_multiplayer
+test-multiplayer-tsan: $(BUILD)/test_multiplayer
+	@mkdir -p $(BUILD)/tsan
+	$(CC) $(NETFLAGS) $(SAN_TSAN) $(SERVER_SRC) -o $(BUILD)/tsan/cq_server $(DEPLIB)
+	CQ_SERVER_BIN=$(BUILD)/tsan/cq_server $(BUILD)/test_multiplayer
+.PHONY: test-multiplayer test-multiplayer-asan test-multiplayer-tsan
+
+# Stress GAMEPLAY (không phải Echo): các trận 3x3 song song, di chuyển liên tục; đo p50/p95/p99, CPU, RAM, fd, zombie.
+$(BUILD)/stress_game: tests/stress_game.c tests/net_harness.h src/server/qbank.c src/client/client_model.c src/client/netclient.c $(COMMON) $(NETHDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(NETFLAGS) tests/stress_game.c src/server/qbank.c src/client/client_model.c src/client/netclient.c $(COMMON) -o $@
+stress-game: server $(BUILD)/stress_game
+	CQ_SERVER_BIN=$(BUILD)/cq_server $(BUILD)/stress_game $(STRESS_CLIENTS)
+.PHONY: stress-game

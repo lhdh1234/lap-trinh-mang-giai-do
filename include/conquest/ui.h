@@ -29,6 +29,8 @@ typedef struct {
     char clock[16];                       /* thời gian còn lại HH:MM:SS */
     /* Phase 5: mọi giá trị dưới đây do server gửi; UI không tính giá hay trừ tài nguyên. */
     UICastle castle[3];
+    int nchat;                            /* Phase 6: chat đội, tối đa 8 dòng mới nhất (do server gửi, đã kiểm tra) */
+    struct { int team; char name[24]; char text[204]; } chat[8];
     int ncat;
     UIItem cat[UI_ITEMS];
     unsigned inv[UI_ITEMS];               /* kho của đội mình */

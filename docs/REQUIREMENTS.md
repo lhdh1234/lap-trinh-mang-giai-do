@@ -97,4 +97,13 @@ Chỉ để demo Castle & Combat chạy được; tập trung ở `game_config.h
 | Xếp hạng (#1) | vàng → sắt → đá → gỗ; hòa hoàn toàn: đội số nhỏ hơn; không điểm tổng | **vẫn mở**: "đồng" so với gỗ, tiêu chí hòa |
 | Chống lặp | `request_id` lệnh game phải tăng nghiêm ngặt trên một kết nối | — |
 
-Điểm 3, 4, 5, 11 (chat, reconnect, v.v.) vẫn chưa dùng; thuộc Phase 6.
+Điểm 3, 4, 5, 11: chat đã có chính sách demo ở mục Phase 6 bên dưới; reconnect vẫn chưa làm.
+
+## Quyết định tạm thời Phase 6 (chưa được xác nhận — không đóng điểm mở)
+| Mục | Chính sách demo | Điểm còn mở |
+| --- | --- | --- |
+| Phạm vi chat | chỉ cùng đội, cùng trận; không kênh toàn trận/riêng | có cần chat toàn trận/lobby không |
+| Giới hạn chat | UTF-8, ≤200 byte, không ký tự điều khiển, 5 tin/10 s/người, lịch sử client 30 tin, server không lưu | các con số |
+| Sau khi hết trận | chat đóng (`GAME_OVER`) | có cho chat ở màn kết quả không |
+| Ngắt kết nối | người chơi đánh dấu offline, trận tiếp tục, kho/tài nguyên đội giữ nguyên; **không reconnect** | có cần reconnect/phục hồi phiên |
+| Đồng bộ | phiên bản công khai + resync theo yêu cầu (1/s) | — |

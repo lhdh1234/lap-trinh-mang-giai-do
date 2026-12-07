@@ -250,3 +250,52 @@ bool gp_unpack_castle_update(const uint8_t *p, size_t n, GpCastleUpdate *x) {
     x->version = r_u32(&r); x->castle = r_u8(&r); x->owner = r_u8(&r); x->item = r_u8(&r); x->def = r_u32(&r); x->cversion = r_u32(&r); x->reason = r_u8(&r);
     return r_end(&r) && x->castle < GM_CASTLES && x->owner <= LB_TEAMS && (x->item == GP_NO_ITEM || x->item < IT_COUNT) && x->reason <= GP_CASTLE_CAPTURED;
 }
+
+/* ---------------- Phase 6: chat đội ---------------- */
+/* Văn bản chat hợp lệ: UTF-8 đúng chuẩn, không rỗng/chỉ khoảng trắng, không ký tự điều khiển (kể cả ESC, xuống dòng, tab, C1)
+ * và không ký tự đảo chiều văn bản (bidi): nội dung chat không bao giờ được điều khiển terminal của người nhận. */
+bool gp_chat_text_ok(const char *s, size_t n) {
+    if (n == 0 || n > GE_CHAT_MAX_BYTES) return false;
+    const unsigned char *p = (const unsigned char *)s;
+    bool visible = false;
+    for (size_t i = 0; i < n;) {
+        unsigned char c = p[i];
+        uint32_t cp;
+        size_t len;
+        if (c < 0x80) { cp = c; len = 1; }
+        else if (c >= 0xC2 && c <= 0xDF) { cp = c & 0x1F; len = 2; }
+        else if (c >= 0xE0 && c <= 0xEF) { cp = c & 0x0F; len = 3; }
+        else if (c >= 0xF0 && c <= 0xF4) { cp = c & 0x07; len = 4; }
+        else return false;
+        if (i + len > n) return false;
+        for (size_t k = 1; k < len; k++) { if ((p[i + k] & 0xC0) != 0x80) return false; cp = (cp << 6) | (p[i + k] & 0x3F); }
+        if ((len == 3 && cp < 0x800) || (len == 4 && (cp < 0x10000 || cp > 0x10FFFF)) || (cp >= 0xD800 && cp <= 0xDFFF)) return false;   /* overlong, surrogate */
+        if (cp < 0x20 || cp == 0x7F || (cp >= 0x80 && cp <= 0x9F)) return false;                      /* điều khiển C0/DEL/C1 */
+        if ((cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2066 && cp <= 0x2069) || cp == 0x200E || cp == 0x200F) return false;   /* bidi */
+        if (cp != ' ' && cp != 0xA0) visible = true;
+        i += len;
+    }
+    return visible;
+}
+size_t gp_pack_chat_send(uint8_t *o, size_t cap, const char *text) {
+    W w = { o, cap, 0, true };
+    w_str(&w, text, GE_CHAT_MAX_BYTES);
+    return w_done(&w);
+}
+bool gp_unpack_chat_send(const uint8_t *p, size_t n, char *text, size_t cap) {
+    R r = { p, n, 0, true };
+    size_t l = r_str(&r, text, cap);
+    return r_end(&r) && gp_chat_text_ok(text, l);
+}
+size_t gp_pack_chat_message(uint8_t *o, size_t cap, const GpChat *m) {
+    W w = { o, cap, 0, true };
+    w_u8(&w, m->team); w_u32(&w, m->user_id); w_u32(&w, m->at_s); w_str(&w, m->name, LB_USER_MAX); w_str(&w, m->text, GE_CHAT_MAX_BYTES);
+    return w_done(&w);
+}
+bool gp_unpack_chat_message(const uint8_t *p, size_t n, GpChat *m) {
+    R r = { p, n, 0, true };
+    m->team = r_u8(&r); m->user_id = r_u32(&r); m->at_s = r_u32(&r);
+    r_str(&r, m->name, sizeof(m->name));
+    size_t l = r_str(&r, m->text, sizeof(m->text));
+    return r_end(&r) && m->team >= 1 && m->team <= LB_TEAMS && gp_chat_text_ok(m->text, l);
+}

@@ -2,12 +2,30 @@
 
 ## Hiện tại
 
-- **Phase:** 5 — Castle & Combat: **đã cài đặt và kiểm thử, chờ nghiệm thu** (mục "Phase 5" ngay dưới). Phase 6 chưa bắt đầu. Phase 4 (Game Engine) vẫn chờ nghiệm thu như trước.
+- **Phase:** 6 — Multiplayer Synchronization: **đã cài đặt và kiểm thử, chờ nghiệm thu** (mục "Phase 6" ngay dưới; nhánh `phase6-multiplayer`, **chưa commit**). Phase 7 chưa bắt đầu. Phase 3/4/5 vẫn **chưa được nghiệm thu**; Sixel trên Windows Terminal thật **chưa kiểm tra**.
+- (trước đó) Phase 5 — Castle & Combat: **đã cài đặt và kiểm thử, chờ nghiệm thu** (mục "Phase 5" ngay dưới). Phase 6 chưa bắt đầu. Phase 4 (Game Engine) vẫn chờ nghiệm thu như trước.
 - **Checkpoint Git:** Phase 3 + Phase 4 (chưa nghiệm thu) được lưu ở commit `92c6005` trên nhánh `checkpoint/phase3-4-unaccepted`; nhánh làm việc hiện tại `phase5-castle-combat`. Mã Phase 5 **chưa commit** (chờ nghiệm thu).
 - **Checkpoint Phase 3:** đã cài đặt và kiểm thử (mục "Phase 3" bên dưới) nhưng **chưa commit** vì còn một tiêu chí nghiệm thu chưa được xác nhận: **Sixel trên Windows Terminal thật** (người dùng chưa xác nhận). Khi có xác nhận: cập nhật mục này + `ROADMAP.md`, rồi commit `Complete Phase 3: Authentication, lobby and match handoff`. Mã Phase 3 và Phase 4 hiện cùng nằm trong working tree; khi tách commit cần chọn file/hunk cẩn thận (Phase 4 sửa chung `protocol.*`, `server.h`, `worker.c`, `match.c`, `client_model.*`, `ui.h`, `renderer.c`, `hires.c`, `ui_client.c`, `Makefile`).
 - **Phase 2:** Network Core đã nghiệm thu, commit `7291aea`. **Phase 1:** Battlefield UI nghiệm thu, commit `105c2b5`.
 - **Git:** mã Phase 3 và Phase 4 **chưa commit** (chờ nghiệm thu); `.vscode/` không được commit.
 - **Client thật** (`make term`) chơi được vòng khai thác; `make ui-demo` vẫn là mock độc lập.
+
+## Phase 6 — Multiplayer Synchronization (2026-12-08)
+Thiết kế: [`MULTIPLAYER_DESIGN.md`](MULTIPLAYER_DESIGN.md). Giao thức: type 49–51 (`PROTOCOL.md`).
+- **Đã làm:** phiên bản công khai `pub` + phát hiện thiếu/cũ + resync (1/s) + snapshot áp dụng nguyên tử; Team Chat (cùng đội, UTF-8, ≤200 byte, 5 tin/10 s, không ký tự điều khiển, lịch sử client 30, không lưu, đóng sau khi hết trận); popup quiz tự đóng khi lâu đài đổi; UI chat (Enter); `--register-limit` cho test tải; công cụ đo gameplay `make stress-game`.
+- **Kiểm thử (WSL, 2026-12-08):** `make test-multiplayer` 248 check, 0 lỗi (cũng sạch dưới ASan+UBSan và với server TSan): chat đúng phạm vi đội/trận, 10 loại nội dung bị từ chối, rate limit, chat đóng sau hết trận; 9 người 3 đội đi đồng thời (p50 10 ms, p95 11 ms, p99 12 ms) với trạng thái công khai giống hệt trên 9 client, 0 lệch phiên bản; khai thác + chiếm lâu đài; resync sau khi cố ý làm hỏng mô hình client; ngắt kết nối giữa trận; kết quả cuối giống nhau, đúng một lần; hai/ba đội cùng đáp đúng một lâu đài qua pipeline: đúng một đội thắng; ~2500 lệnh dồn dập quanh hạn trận: không lệnh nào đổi trạng thái sau khi kết thúc; client không đọc socket không làm chậm 5 client còn lại (p95 ≤ 1 ms).
+- **Hồi quy sau thay đổi:** `test-game` 131, `test-combat` 120, `test-lobby` 204, `test-network` 163 check, 0 lỗi. ASan `test-asan` 163, `test-combat-asan` 120, TSan `test-combat-tsan` 120 check, 0 lỗi; `test-hires` xem báo cáo cuối.
+- **Stress gameplay** (`make stress-game`, loopback WSL, 12 s/mức, mỗi client ~10 lệnh/s, tick 1 s; số liệu một lần chạy, không phải cam kết):
+
+| Client | Trận | Lệnh/s | Độ trễ lệnh p50/p95/p99 | Phát tán p50/p95/p99 | CPU server | RSS server | Lỗi/mất | Zombie |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 9 | 1 | 90 | 1/1/1 ms | 1/1/1 ms | 0,4% | 8 MiB | 0 | 0 |
+| 45 | 5 | 450 | 1/1/2 ms | 1/1/2 ms | 1,2% | 15 MiB | 0 | 0 |
+| 99 | 11 | 990 | 2/3/3 ms | 2/3/3 ms | 2,7% | 27 MiB | 0 | 0 |
+
+  fd supervisor không đổi trước/sau tải (12→12, 21→21) và sau khi một nửa client rời đột ngột vẫn 0 zombie; tắt server thoát mã 0. Đây là loopback cùng máy, không đại diện mạng thật.
+- **UI:** `tools/ui_multiplayer_smoke.sh` (3 client tmux Half Block, 2 đội): PASS — chat đến đồng đội, không đến đội khác, gõ `w/a/s/d` trong chat không di chuyển nhân vật, màn kết quả hiện. `make ui-demo` vẫn build độc lập. **Sixel chưa kiểm tra trên terminal thật.**
+- **Giới hạn:** chưa reconnect; chat không lưu/không có kênh khác; số đo chỉ loopback, tối đa 99 client; server hiện không in số đo CPU/RSS tự động (công cụ đọc `/proc`).
 
 ## Phase 5 — Castle & Combat (2026-12-08)
 
