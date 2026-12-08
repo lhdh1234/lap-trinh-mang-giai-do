@@ -17,14 +17,13 @@ static void usage(const char *prog) {
         "  --per-worker N       clients per mock match (default %d)\n"
         "  --handshake-ms N / --idle-ms N / --stall-ms N / --worker-idle-ms N / --shutdown-ms N\n"
         "  --log-dir DIR        per-worker log files (default: stderr)\n"
-        "  --mode lobby|echo    lobby (default): login, rooms, teams, matches; echo: Phase 2 mock workers\n"
-        "  --db FILE            accounts database (default %s)\n"
-        "  --pwhash-fast        minimum Argon2id cost: TESTS ONLY, never with real passwords\n"
-        "  --auth-fail-limit N / --auth-window-ms N / --auth-block-ms N   login brute-force limits per IP\n"
+        "  --mode lobby|echo    lobby (default): guest nickname, rooms, teams, matches; echo: Phase 2 mock workers\n"
+        "  --join-limit N / --join-window-ms N   guest-session (nickname) requests per IP per window\n"
+        "  --dev-user NAME      guest nickname allowed to use the TEST start (off by default)\n"
         "  --match-init-ms N    time a new match worker has to report READY\n"
         "  --questions FILE     question bank (default %s)\n"
         "  --tick-ms N / --match-ms N / --move-cooldown-ms N   game timing overrides for tests (default 30000 / 4h / 25)\n",
-        prog, CQ_DEFAULT_BIND, CQ_DEFAULT_PORT, CQ_DEFAULT_MAX_CLIENTS, CQ_DEFAULT_MAX_WORKERS, CQ_DEFAULT_PER_WORKER, LB_DEFAULT_DB, GE_QBANK_PATH);
+        prog, CQ_DEFAULT_BIND, CQ_DEFAULT_PORT, CQ_DEFAULT_MAX_CLIENTS, CQ_DEFAULT_MAX_WORKERS, CQ_DEFAULT_PER_WORKER, GE_QBANK_PATH);
 }
 
 static int parse_int(const char *s, int lo, int hi, const char *name) {
@@ -42,7 +41,6 @@ int main(int argc, char **argv) {
         const char *a = argv[i];
         const char *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) { usage(argv[0]); return 0; }
-        if (!strcmp(a, "--pwhash-fast")) { cfg.pw_fast = true; continue; }
         if (!v) { usage(argv[0]); return 2; }
         i++;
         if (!strcmp(a, "--bind")) snprintf(cfg.bind_ip, sizeof(cfg.bind_ip), "%s", v);
@@ -60,12 +58,9 @@ int main(int argc, char **argv) {
             else if (!strcmp(v, "echo")) cfg.mode = MODE_ECHO;
             else { fprintf(stderr, "invalid value for --mode: %s\n", v); return 2; }
         }
-        else if (!strcmp(a, "--db")) snprintf(cfg.db_path, sizeof(cfg.db_path), "%s", v);
-        else if (!strcmp(a, "--auth-fail-limit")) cfg.auth_fail_limit = parse_int(v, 1, 1000000, a);
         else if (!strcmp(a, "--dev-user")) snprintf(cfg.dev_user, sizeof(cfg.dev_user), "%s", v);
-        else if (!strcmp(a, "--register-limit")) cfg.register_limit = parse_int(v, 1, 1000000, a);
-        else if (!strcmp(a, "--auth-window-ms")) cfg.auth_window_ms = parse_int(v, 1, 86400000, a);
-        else if (!strcmp(a, "--auth-block-ms")) cfg.auth_block_ms = parse_int(v, 1, 86400000, a);
+        else if (!strcmp(a, "--join-limit")) cfg.join_limit = parse_int(v, 1, 1000000, a);
+        else if (!strcmp(a, "--join-window-ms")) cfg.join_window_ms = parse_int(v, 1, 86400000, a);
         else if (!strcmp(a, "--match-init-ms")) cfg.match_init_ms = parse_int(v, 1, 600000, a);
         else if (!strcmp(a, "--questions")) snprintf(cfg.qbank_path, sizeof(cfg.qbank_path), "%s", v);
         else if (!strcmp(a, "--tick-ms")) cfg.tick_ms = parse_int(v, 1, 3600000, a);

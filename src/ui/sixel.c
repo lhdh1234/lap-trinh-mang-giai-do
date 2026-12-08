@@ -23,13 +23,15 @@ static size_t read_reply(char *buf,size_t cap,int timeout_ms){
     }
     buf[n]=0;return n;
 }
-void backend_detect(void){
+/* Tra 0 neu backend dung nhu yeu cau; -1 neu nguoi dung EP sixel nhung khong dung duoc (ly do o g_backend.detail,
+ * KHONG am tham lui ve Half Block). auto/halfblock luon tra 0. */
+int backend_detect(void){
     const char *mode=getenv("CONQUEST_RENDERER");
     const char *dbg=getenv("CONQUEST_DEBUG");if(dbg&&*dbg&&*dbg!='0')g_backend.debug=true;
-    if(mode&&!strcasecmp(mode,"halfblock"))return;
+    if(mode&&(!strcasecmp(mode,"halfblock")||!strcasecmp(mode,"half-block")))return 0;
     bool forced=mode&&!strcasecmp(mode,"sixel");
-    if(!isatty(STDIN_FILENO)||!isatty(STDOUT_FILENO))return;
-    struct termios old,raw;if(tcgetattr(STDIN_FILENO,&old)!=0)return;
+    if(!isatty(STDIN_FILENO)||!isatty(STDOUT_FILENO)){if(forced){snprintf(g_backend.detail,sizeof(g_backend.detail),"stdin/stdout is not a terminal");return -1;}return 0;}
+    struct termios old,raw;if(tcgetattr(STDIN_FILENO,&old)!=0){if(forced){snprintf(g_backend.detail,sizeof(g_backend.detail),"cannot read terminal attributes (tcgetattr)");return -1;}return 0;}
     raw=old;cfmakeraw(&raw);tcsetattr(STDIN_FILENO,TCSADRAIN,&raw);
     tcflush(STDIN_FILENO,TCIFLUSH);
     (void)!write(STDOUT_FILENO,"\x1b[c\x1b[16t",8);
@@ -39,11 +41,12 @@ void backend_detect(void){
     if(da){/* attribute list: ?61;4;6;...c — look for a ";4;" or ";4c" token */
         for(const char *p=da+3;*p&&*p!='c';){char *end;long v=strtol(p,&end,10);if(end==p)break;if(v==4)sixel=true;p=*end==';'?end+1:end;}}
     int cw=0,ch=0;const char *cs=strstr(reply,"\x1b[6;");if(cs)sscanf(cs,"\x1b[6;%d;%dt",&ch,&cw);
-    if(!sixel&&!forced)return;
+    if(!sixel&&!forced)return 0;
     bool reported=cw>=4&&ch>=8;
     if(!reported){cw=10;ch=20;}   /* terminal did not report; Windows Terminal lays Sixel out on a 10x20 grid */
     g_backend.kind=BACKEND_SIXEL;g_backend.cell_w=cw;g_backend.cell_h=ch;strcpy(g_backend.name,"sixel");
     snprintf(g_backend.detail,sizeof(g_backend.detail),"%s%s",sixel?"DA1=sixel":"DA1=no-sixel(forced)",reported?" 16t=reported":" 16t=none(10x20)");
+    return 0;
 }
 
 /* ---- Sixel encoder ---- */

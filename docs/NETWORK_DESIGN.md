@@ -1,6 +1,6 @@
 # Thiết kế Network Core (Phase 2)
 
-Tài liệu mô tả đúng những gì đã được cài đặt và kiểm thử trong Phase 2. Giao thức: xem `PROTOCOL.md`; kiến trúc tổng thể: `ARCHITECTURE.md`. Phase 2 **chưa** có đăng nhập, lobby hay luật chơi: worker chỉ là một "mock match" trả lời HELLO/PING/ECHO.
+Tài liệu mô tả đúng những gì đã được cài đặt và kiểm thử trong Phase 2. Giao thức: xem `PROTOCOL.md`; kiến trúc tổng thể: `ARCHITECTURE.md`. Phase 2 **chưa** có phiên người chơi (guest session), lobby hay luật chơi: worker chỉ là một "mock match" trả lời HELLO/PING/ECHO.
 
 ## 1. Thành phần và file
 
@@ -177,3 +177,7 @@ build/cq_client --port 5555 --name alice     # gõ: ping | echo xin chao | quit
 
 ## Phase 6: đồng bộ gameplay
 Dùng nguyên vòng `poll`, `OutQ` và timeout Phase 2. Thêm: phiên bản công khai cho delta, resync theo yêu cầu (1/s/người), chat đội mã hóa một lần/gửi nhiều lần chỉ tới cùng đội, giới hạn 5 tin/10 s. Client chậm vẫn chỉ bị đóng riêng kết nối của nó (không làm chậm trận). Đo gameplay bằng `make stress-game` (tách khỏi Echo). Thêm tham số server `--register-limit N` để test tải đăng ký nhiều tài khoản từ một IP (mặc định vẫn `LB_REGISTER_LIMIT` = 20/cửa sổ).
+
+## Guest Session và IPC nickname (thay cho xác thực mật khẩu)
+
+Không đổi framing/`InBuf`/`OutQ`/`writev`/backpressure/dedup `request_id`; chỉ thay nội dung message (`GUEST_JOIN`/`GUEST_LEAVE`/`GUEST_JOINED`) và nâng `CQ_VERSION` lên 2 (client v1 nhận `UNSUPPORTED_VERSION`). Danh tính lấy từ kết nối, không từ trường client. Giữa các tiến trình có thêm một loại IPC trên control socket (`SOCK_SEQPACKET`): `IPC_MEMBER_SYNC {user_id, match_id, name}` do Supervisor gửi cho Lobby Worker mới để dựng lại "ghost session" của người đang ở trận; Supervisor giữ `MemberRec` (ghi khi `IPC_HANDOFF`, xóa khi `IPC_CLIENT_LEFT`, quét khi `waitpid` thu hồi Match Worker). Chi tiết: `LOBBY_DESIGN.md` §2.

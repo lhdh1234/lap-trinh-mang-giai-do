@@ -68,7 +68,7 @@ static void parse_frames(NetClient *c) {
             if (c->state == NC_HANDSHAKE) c->state = NC_READY;
             break;
         case CQ_PONG: case CQ_ECHO: case CQ_ERROR: case CQ_DISCONNECT:
-        case CQ_AUTH_OK: case CQ_OK: case CQ_ROOM_LIST: case CQ_ROOM_STATE:
+        case CQ_GUEST_JOINED: case CQ_OK: case CQ_ROOM_LIST: case CQ_ROOM_STATE:
         case CQ_MATCH_STARTED: case CQ_MATCH_BOOTSTRAP: case CQ_SERVER_EVENT:
         case CQ_GAME_SNAPSHOT: case CQ_MOVE_RESULT: case CQ_PLAYER_MOVED: case CQ_QUIZ_DATA: case CQ_QUIZ_RESULT:
         case CQ_MINING_RIGHT_UPDATED: case CQ_RESOURCE_UPDATED: case CQ_MATCH_TIME_SYNC: case CQ_MATCH_FINISHED:

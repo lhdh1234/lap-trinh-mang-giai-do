@@ -14,7 +14,7 @@
 static void test_header_wire_format(void) {
     uint8_t h[CQ_HDR_LEN];
     cq_header_encode(h, CQ_ECHO, 0x01020304u, 0x0A0B0C0Du);
-    const uint8_t want[CQ_HDR_LEN] = { 0x43, 0x51, 1, CQ_ECHO, 1, 2, 3, 4, 0x0A, 0x0B, 0x0C, 0x0D };   /* big-endian */
+    const uint8_t want[CQ_HDR_LEN] = { 0x43, 0x51, CQ_VERSION, CQ_ECHO, 1, 2, 3, 4, 0x0A, 0x0B, 0x0C, 0x0D };   /* big-endian */
     CHECK(memcmp(h, want, CQ_HDR_LEN) == 0);
     CqHeader d;
     cq_header_encode(h, CQ_PING, 77, 8);

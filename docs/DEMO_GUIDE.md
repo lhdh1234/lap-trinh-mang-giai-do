@@ -14,7 +14,7 @@ Mở 4 terminal client (hai đội, mỗi đội 2 người): `build/cq_term --p
 | --- | --- | --- |
 | 0–2 | Giới thiệu đề tài, sơ đồ `TECHNICAL_OVERVIEW.md` §1 | Client–Server, server authoritative, Supervisor/Lobby/Match Worker |
 | 2–3 | Khởi động server (lệnh trên); ở terminal phụ `pstree -p $(pgrep -o cq_server)` | Supervisor đơn luồng + Lobby Worker (fork) |
-| 3–5 | 4 client đăng ký/đăng nhập, người 1 `C` tạo phòng, người khác `Enter` vào, `T`→`1`/`2` chọn đội, `R` Ready, host `Enter` | Auth + Lobby ở Lobby Worker; `pstree` lại: **xuất hiện Match Worker** (fork khi Start) |
+| 3–5 | 4 client gõ nickname + PLAY GAME, người 1 `C` tạo phòng, người khác `Enter` vào, `T`→`1`/`2` chọn đội, `R` Ready, host `Enter` | Guest Session + Lobby ở Lobby Worker; `pstree` lại: **xuất hiện Match Worker** (fork khi Start) |
 | 5–6 | Cho thấy `ss -tnp \| grep 5555` và `ls /proc/<match_pid>/fd` | Socket người chơi nay thuộc Match Worker: **SCM_RIGHTS** |
 | 6–8 | Đội 1 đi tới M1, `Q`→`1` Gỗ, trả lời; `Q`→`2` Đá. Quan sát tài nguyên tăng ở **mọi** client | Quiz → quyền khai thác → tick; đồng bộ `RESOURCE_UPDATED` |
 | 8–9 | Đội 1 vào C1, `Q` trả lời câu khó để chiếm; nhìn Leaderboard/vàng trên cả hai đội | Chiếm lâu đài, +5 vàng/tick, câu hỏi đổi |

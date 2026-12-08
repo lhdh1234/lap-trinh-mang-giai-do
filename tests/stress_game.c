@@ -53,7 +53,7 @@ static int run_level(int clients) {
     int matches = (clients + 8) / 9;
     int secs = getenv("STRESS_SECONDS") ? atoi(getenv("STRESS_SECONDS")) : 12;
     char args[256];
-    snprintf(args, sizeof(args), "--tick-ms 1000 --match-ms %d --move-cooldown-ms 0 --max-workers 64 --max-clients 600 --register-limit 100000 --auth-fail-limit 100000 --worker-idle-ms 30000", (secs + 40) * 1000);
+    snprintf(args, sizeof(args), "--tick-ms 1000 --match-ms %d --move-cooldown-ms 0 --max-workers 64 --max-clients 600 --join-limit 100000 --worker-idle-ms 30000", (secs + 40) * 1000);
     Srv s = srv_start(args);
     if (!s.port) { printf("  không khởi động được server\n"); return 1; }
     g_n = 0;

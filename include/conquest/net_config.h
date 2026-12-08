@@ -3,7 +3,7 @@
 /* Single source of truth for network limits. Runtime-tunable ones are copied into ServerConfig. */
 
 #define CQ_MAGIC            0x4351u      /* "CQ" */
-#define CQ_VERSION          1
+#define CQ_VERSION          2          /* 2: guest session thay REGISTER/LOGIN (không tương thích với v1) */
 #define CQ_HDR_LEN          12
 #define CQ_MAX_PAYLOAD      65536u       /* frame payload limit, checked by both peers */
 #define CQ_NAME_MAX         32           /* HELLO client name */

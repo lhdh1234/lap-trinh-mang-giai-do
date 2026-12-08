@@ -13,7 +13,7 @@ flowchart LR
   end
   subgraph Server["Máy server (cq_server)"]
     SUP["Supervisor (1 luồng)<br/>accept4 + poll + fork<br/>supervisor.c"]
-    LOB["Lobby Worker<br/>auth, phòng, đội<br/>lobby.c, accounts.c (SQLite)"]
+    LOB["Lobby Worker<br/>guest session, phòng, đội<br/>lobby.c (registry nickname)"]
     M1["Match Worker #1<br/>match.c + game.c"]
     M2["Match Worker #2 ..."]
     LOG["Logging thread (pthread)<br/>logger.c"]
@@ -27,7 +27,7 @@ flowchart LR
   NC <== "TCP, frame 12-byte header" ==> SUP
 ```
 - **Client–Server, server authoritative:** client chỉ gửi ý định (`MOVE_REQUEST`, `SHOP_BUY_REQUEST`, …); luật chơi chỉ có trong `game.c`. Client giữ bản sao chỉ-đọc, không tự trừ tiền hay tự di chuyển.
-- **Supervisor** nhận kết nối (`accept4`), không bao giờ đọc dữ liệu client, chỉ chuyển fd. **Lobby Worker** xử lý đăng ký/đăng nhập/phòng/đội. Khi chủ phòng Start, Supervisor `fork` một **Match Worker** riêng và chuyển các socket của cả phòng sang. **Game Engine** (`game.c`) là mã thuần: nhận thời gian `now_ms` làm tham số nên test được bằng đồng hồ giả. **Logging thread** ghi log nền trong mỗi tiến trình worker. **SQLite** lưu tài khoản (mật khẩu Argon2id, truy vấn prepared).
+- **Supervisor** nhận kết nối (`accept4`), không bao giờ đọc dữ liệu client, chỉ chuyển fd. **Lobby Worker** xử lý phiên khách (nickname)/phòng/đội. Khi chủ phòng Start, Supervisor `fork` một **Match Worker** riêng và chuyển các socket của cả phòng sang. **Game Engine** (`game.c`) là mã thuần: nhận thời gian `now_ms` làm tham số nên test được bằng đồng hồ giả. **Logging thread** ghi log nền trong mỗi tiến trình worker. **Nickname** chỉ nằm trong bộ nhớ (Lobby Worker + bản ghi `MemberRec` của Supervisor); không có CSDL.
 - **Terminal UI:** ncursesw vẽ HUD/panel/popup/nhập liệu; Battlefield vẽ bằng Sixel (ảnh RGB) hoặc Half Block (ký tự ▀▄) tùy terminal.
 
 ## 2. Các kỹ thuật lập trình mạng
@@ -47,7 +47,7 @@ flowchart LR
 | **Backpressure** | `netbuf.c` (`OutQ` giới hạn), `worker.c` (`--stall-ms`) | Mỗi kết nối có hàng đợi gửi giới hạn; client đọc chậm làm hàng đợi đầy hoặc quá hạn stall → chỉ **kết nối đó** bị đóng, trận tiếp tục. | `test_slow_client_does_not_block_match` (p95 ≤ 1 ms cho client khác) |
 
 ## 3. Sơ đồ luồng
-### 3.1 Client–Server và đăng nhập / Lobby
+### 3.1 Client–Server và Guest Session / Lobby
 ```mermaid
 sequenceDiagram
   participant C as Client
@@ -55,8 +55,8 @@ sequenceDiagram
   participant L as Lobby Worker
   C->>S: TCP connect
   S->>L: IPC_ASSIGN (fd qua SCM_RIGHTS)
-  C->>L: HELLO / REGISTER / LOGIN
-  L-->>C: AUTH_OK
+  C->>L: HELLO / GUEST_JOIN
+  L-->>C: GUEST_JOINED
   C->>L: CREATE_ROOM / JOIN_ROOM / JOIN_TEAM / READY
   L-->>C: ROOM_STATE (broadcast trong phòng)
 ```

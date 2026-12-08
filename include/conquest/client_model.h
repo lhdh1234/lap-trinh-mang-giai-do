@@ -13,7 +13,7 @@ typedef struct {
     bool connected;                    /* WELCOME received */
     bool closed;                       /* connection ended (reason in nc.error) */
     /* account */
-    bool logged_in, registered_ok;
+    bool logged_in;                       /* có guest session (đã được server cấp Player ID) */
     uint32_t user_id;
     char username[LB_USER_MAX + 1];
     /* lobby */
@@ -60,7 +60,7 @@ typedef struct {
     unsigned log_n, event_log_n;       /* event_log_n: số dòng KHÔNG phải tick */
     /* replies */
     uint32_t reply_req;                /* request id of the latest reply (0 = unsolicited) */
-    uint8_t reply_type;                /* CQ_OK / CQ_ERROR / CQ_AUTH_OK / CQ_ROOM_STATE / CQ_ROOM_LIST ... */
+    uint8_t reply_type;                /* CQ_OK / CQ_ERROR / CQ_GUEST_JOINED / CQ_ROOM_STATE / CQ_ROOM_LIST ... */
     int error_code;                    /* CqErrorCode of the latest ERROR */
     char error_text[CQ_ERROR_TEXT_MAX + 1];
     char event_text[256];              /* latest SERVER_EVENT / DISCONNECT text */
@@ -87,9 +87,8 @@ int cl_wait_until(Client *c, int (*pred)(const Client *, void *), void *arg, int
 void cl_keepalive(Client *c, int every_ms);
 
 /* Each returns the request id (0 = could not queue). */
-uint32_t cl_register(Client *c, const char *user, const char *pass);
-uint32_t cl_login(Client *c, const char *user, const char *pass);
-uint32_t cl_logout(Client *c);
+uint32_t cl_join_guest(Client *c, const char *name);   /* GUEST_JOIN: xin vào Lobby với nickname */
+uint32_t cl_guest_leave(Client *c);
 uint32_t cl_list_rooms(Client *c);
 uint32_t cl_create_room(Client *c, const char *name);
 uint32_t cl_join_room(Client *c, uint32_t room_id);

@@ -1,6 +1,6 @@
 # Thiết kế Phase 3 — Xác thực, Lobby, Phòng, Đội và chuyển giao sang Match Worker
 
-Mã nguồn: `src/server/{lobby,match,rooms,accounts}.c`, `src/server/{supervisor,worker,ipc}.c`, `src/common/lobby_proto.c`, `src/client/client_model.c`, `src/client/ui_client.c`. Mọi hằng số: `include/conquest/lobby_config.h`.
+Mã nguồn: `src/server/{lobby,match,rooms}.c`, `src/server/{supervisor,worker,ipc}.c`, `src/common/lobby_proto.c`, `src/client/client_model.c`, `src/client/ui_client.c`. Mọi hằng số: `include/conquest/lobby_config.h`.
 
 ## 1. Kiến trúc thực tế
 
@@ -9,7 +9,7 @@ Mã nguồn: `src/server/{lobby,match,rooms,accounts}.c`, `src/server/{superviso
  client ──TCP──► │ accept → gán session id → SCM_RIGHTS → Lobby Worker      (chuyển tiếp HANDOFF fd, không đọc fd)       │
                  │ fork (khi có MATCH_REQ) → Match Worker N ◄── HANDOFF/HANDOFF_DONE từ Lobby, ACK trả về Lobby          │
                  └────────────────────────────────────────────────────────────────────────────────────────────────────┘
-   Lobby Worker  : MỘT tiến trình, đơn luồng, poll() — sở hữu tài khoản (SQLite), session, phòng, đội, Ready.
+   Lobby Worker  : MỘT tiến trình, đơn luồng, poll() — sở hữu Guest Session (nickname), session, phòng, đội, Ready.
    Match Worker  : một tiến trình cho mỗi trận — nhận cả phòng, gửi MATCH_STARTED + MATCH_BOOTSTRAP, giữ kết nối.
    Echo Worker   : chế độ `--mode echo` của Phase 2, giữ nguyên để hồi quy.
 ```
@@ -18,23 +18,26 @@ Lobby và Match dùng chung lõi vòng lặp `worker.c` (`WorkerOps` có hook `o
 
 **Vì sao một Lobby Worker đơn luồng:** mọi lệnh phòng/đội được áp dụng tuần tự và nguyên tử. 12 client cùng JOIN vào phòng 9 chỗ cho đúng 9 thành công + 3 `ROOM_FULL` mà không cần khóa; không có race giữa kiểm tra "còn chỗ" và "thêm". Đánh đổi: lobby là một điểm duy nhất (một lobby sập thì mọi phòng chưa vào trận mất — xem §9) và chịu giới hạn của một lõi CPU; chấp nhận được cho quy mô bài tập (`--per-worker`).
 
-## 2. Xác thực (3.1)
+## 2. Guest Session — vào game bằng nickname (thay cho xác thực mật khẩu)
 
-- **Lưu trữ:** SQLite (`data/conquest.db`, mặc định `LB_DEFAULT_DB`), bảng `users(id, username UNIQUE COLLATE NOCASE, pwhash, created)`. Mọi truy vấn là *prepared statement* (không nối chuỗi SQL). DB và thư mục `data/` nằm trong `.gitignore`.
-- **Mật khẩu:** libsodium `crypto_pwhash_str` (Argon2id, chuỗi đã có salt và tham số). Mức mặc định là `INTERACTIVE`; `--pwhash-fast` (ops=1, mem=8 MiB) **chỉ cho test**. Mật khẩu không bao giờ được ghi log, không được lưu dạng rõ, bộ đệm được xóa sau khi dùng.
-- **Chống dò tên:** tên không tồn tại vẫn chạy một lần verify với *dummy hash* để thời gian gần như bằng sai mật khẩu; cả hai trả cùng một thông điệp `AUTH_FAILED` ("Wrong username or password").
-- **Kiểm tra nhập liệu (server):** username 3–20 ký tự `[A-Za-z0-9_]`, mật khẩu 6–64 byte in được, tên phòng 1–32 byte không ký tự điều khiển và không toàn khoảng trắng. Tên trùng không phân biệt hoa/thường → `USERNAME_TAKEN`. Độ dài khai báo sai trong payload → `INVALID_INPUT` (lệnh không hợp lệ, **không** ngắt kết nối); payload ngắn hơn kích thước tối thiểu của loại message → `BAD_PAYLOAD` (lỗi giao thức, đóng kết nối).
-- **Giới hạn thử đăng nhập:** theo IP nguồn (bảng 128 ô): quá `LB_AUTH_FAIL_LIMIT` (5) lần sai trong `LB_AUTH_WINDOW_MS` (60 s) → chặn `LB_AUTH_BLOCK_MS` (30 s), mọi LOGIN (kể cả đúng mật khẩu) nhận `RATE_LIMITED`. REGISTER giới hạn `LB_REGISTER_LIMIT` (20) lần/cửa sổ/IP. Có thể chỉnh khi test bằng `--auth-fail-limit/--auth-window-ms/--auth-block-ms`.
-- **Giới hạn bảo mật đã biết (bắt buộc đọc):** **chưa có TLS**. Mật khẩu đi qua TCP dạng rõ; không được tuyên bố mã hóa đường truyền. Chỉ dùng tài khoản thử trên localhost/LAN tin cậy. Bảng giới hạn theo IP đứng sau NAT sẽ gom nhiều người dùng vào một IP.
+> **Lịch sử:** Phase 3 từng dùng tài khoản + mật khẩu (SQLite, Argon2id/libsodium, REGISTER/LOGIN). Theo yêu cầu "Player Entry Simplification & Guest Session" toàn bộ cơ chế đó đã **bị gỡ** (mã nguồn `accounts.c`, `tools/fetch_deps.sh`, thư viện SQLite/libsodium, các tham số `--db/--pwhash-fast/--auth-*/--register-limit`). Không còn hai hệ thống chạy song song. Tệp CSDL cũ (nếu có) **không bị xóa** nhưng không còn được đọc.
+
+- **Luồng:** Main Menu → gõ nickname → PLAY GAME → client gửi `GUEST_JOIN` (chỉ chứa tên mong muốn) → server kiểm tra → `GUEST_JOINED{player_id, tên đã chuẩn hóa}` + `ROOM_LIST` → màn hình Lobby. Client **chỉ đổi màn hình khi server xác nhận**; lỗi (`NAME_ALREADY_IN_USE`, `INVALID_INPUT`, `RATE_LIMITED`) giữ người chơi ở màn hình nhập tên và hiện thông báo.
+- **Danh tính do server quyết định:** Player ID = `(thế hệ Lobby << 20) | bộ đếm` (thế hệ = `spec.id` của Lobby Worker nên ID không trùng sau khi Lobby khởi động lại). Không message nào mang Player ID, đội hay quyền do client khai; danh tính lấy từ kết nối. Một kết nối = một phiên (`ALREADY_JOINED` nếu `GUEST_JOIN` lần nữa).
+- **Chính sách nickname (một nguồn: `lobby_config.h` + `lb_normalize_name`):** trim hai đầu; 3–20 *ký tự* Unicode (đếm theo code point, không theo byte) và ≤ `LB_USER_MAX` = 60 byte UTF-8; chỉ nhận ký tự BMP: chữ/số ASCII, `_`, `-`, khoảng trắng đơn giữa tên, chữ Latin-1/Latin mở rộng, Hy Lạp/Cyrillic, U+1E00–1EFF (tiếng Việt có dấu), dấu kết hợp (không đứng đầu). Từ chối: ký tự điều khiển, chuỗi ANSI/ESC, bidi, NBSP, zero-width, UTF-8 sai, dấu nháy/chấm phẩy/ký tự ngoài chính sách. So sánh trùng bằng `lb_name_key` (case-fold) → `NAME_ALREADY_IN_USE`; **không tự thêm hậu tố**.
+- **Registry nickname liên tiến trình:** Lobby Worker giữ tên của mọi session (kể cả "ghost session" `conn == NULL`, `in_match = true` cho người đã sang trận). Supervisor ghi `MemberRec{user_id, match_id, name}` khi chuyển giao (`IPC_HANDOFF`), xóa khi nhận `IPC_CLIENT_LEFT`, và khi Match Worker bị `waitpid` thu hồi thì `members_sweep` gửi `MEMBER_LEFT` cho các bản ghi còn lại. Lobby mới (sau khi bị kill) nhận `IPC_MEMBER_SYNC` cho mọi thành viên đang ở trận ⇒ tên **vẫn được giữ** khi Lobby khởi động lại; tên được **giải phóng** khi ngắt kết nối, hết trận hoặc Match Worker chết. Không CSDL mới; không rò fd/mục registry (test `test_name_*`, `test_many_matches_do_not_leak_descriptors`).
+- **Giới hạn tạo phiên:** theo IP nguồn (bảng 128 ô): quá `LB_JOIN_LIMIT` (40) lần `GUEST_JOIN` trong `LB_JOIN_WINDOW_MS` (60 s) → `RATE_LIMITED`. Chỉnh khi test bằng `--join-limit/--join-window-ms`.
+- **Kiểm tra nhập liệu (server):** tên phòng 1–32 byte không ký tự điều khiển và không toàn khoảng trắng. Độ dài khai báo sai trong payload → `INVALID_INPUT` (lệnh không hợp lệ, **không** ngắt kết nối); payload ngắn hơn kích thước tối thiểu của loại message → `BAD_PAYLOAD` (lỗi giao thức, đóng kết nối). Phiên bản giao thức `CQ_VERSION = 2`: client cũ (v1, dùng mật khẩu) nhận `UNSUPPORTED_VERSION`.
+- **Giới hạn bảo mật đã biết (bắt buộc đọc):** **không có xác thực và chưa có TLS.** Nickname chỉ là tên hiển thị: danh tính **không được xác minh**, ai cũng dùng được tên còn trống và có thể mạo danh người đã rời. Không tuyên bố bảo mật đường truyền. Chỉ dùng trên localhost/LAN tin cậy. Bảng giới hạn theo IP đứng sau NAT sẽ gom nhiều người dùng vào một IP.
 
 ## 3. Session phía server (3.2)
 
-`Session{sid, user_id, name, conn, in_match}` thuộc Lobby Worker. `user_id` chỉ được gán từ bản ghi DB sau khi xác thực; **không có message nào mang user id do client khai**. Trạng thái online/phòng/đội/Ready suy ra từ bảng session + phòng (một nguồn duy nhất, không lưu trùng).
+`Session{sid, user_id, name, conn, in_match}` thuộc Lobby Worker. `user_id` (Player ID) do **server** cấp = (thế hệ Lobby << 20) | bộ đếm; **không có message nào mang user id hay đội do client khai** — danh tính lấy từ kết nối. Trạng thái online/phòng/đội/Ready suy ra từ bảng session + phòng (một nguồn duy nhất, không lưu trùng).
 
-- Một kết nối = tối đa một phiên đăng nhập (`ALREADY_AUTHENTICATED` nếu LOGIN/REGISTER lần nữa).
-- **Chính sách đăng nhập trùng (tạm thời, ghi ở REQUIREMENTS):** *người đăng nhập trước giữ phiên*; đăng nhập thứ hai cùng tài khoản nhận `ALREADY_LOGGED_IN`. Lý do: không có cơ chế chứng minh "phiên cũ đã chết" ngoài TCP timeout; đá phiên cũ cho phép kẻ biết mật khẩu cắt người đang chơi.
-- Chưa đăng nhập: chỉ HELLO/PING/ECHO/REGISTER/LOGIN được phép; các lệnh lobby nhận `NOT_AUTHENTICATED` (không đóng kết nối).
-- LOGOUT hoặc ngắt kết nối (kể cả đột ngột/RST/timeout): session bị thu hồi, thành viên bị rút khỏi phòng, chủ phòng được chuyển, phòng rỗng bị xóa, danh sách phòng được đẩy lại. Không có "người chơi ma".
+- Một kết nối = tối đa một phiên khách (`ALREADY_JOINED` nếu `GUEST_JOIN` lần nữa).
+- **Nickname trùng:** *người vào trước giữ tên*; yêu cầu thứ hai cùng tên (không phân biệt hoa/thường) nhận `NAME_ALREADY_IN_USE`. Lý do: không có cơ chế chứng minh "phiên cũ đã chết" ngoài TCP timeout; đá phiên cũ cho phép kẻ biết mật khẩu cắt người đang chơi.
+- Chưa có phiên: chỉ HELLO/PING/ECHO/GUEST_JOIN được phép; các lệnh lobby nhận `NO_SESSION` (không đóng kết nối).
+- GUEST_LEAVE hoặc ngắt kết nối (kể cả đột ngột/RST/timeout): session bị thu hồi, thành viên bị rút khỏi phòng, chủ phòng được chuyển, phòng rỗng bị xóa, danh sách phòng được đẩy lại. Không có "người chơi ma".
 
 ## 4. Lobby và phòng (3.3, 3.4)
 
@@ -77,11 +80,11 @@ Chỉ bootstrap + snapshot giả (vị trí spawn cố định). **Không có ga
 
 ## 8. Client (3.8)
 
-`client_model.c` là mô hình thuần (không ncurses) phản chiếu thông điệp server: đăng nhập, danh sách phòng, phòng hiện tại, danh tính trận. UI (`ui_client.c`) và test tích hợp dùng **cùng** module này. UI chi tiết ở `UI_DESIGN.md`. Client không quyết định luật nào; mọi thứ hiển thị đến từ server.
+`client_model.c` là mô hình thuần (không ncurses) phản chiếu thông điệp server: phiên khách, danh sách phòng, phòng hiện tại, danh tính trận. UI (`ui_client.c`) và test tích hợp dùng **cùng** module này. UI chi tiết ở `UI_DESIGN.md`. Client không quyết định luật nào; mọi thứ hiển thị đến từ server.
 
 ## 9. Giới hạn và rủi ro đã biết
 
-- Không TLS; mật khẩu rõ trên đường truyền (xem §2).
+- Không TLS và không xác thực danh tính; nickname chỉ là tên hiển thị (xem §2).
 - Lobby Worker là điểm đơn: nếu bị `kill -9`, mọi client lobby bị ngắt, phòng chưa vào trận **mất** (chỉ bộ nhớ). Supervisor khởi động lại Lobby cho client kế tiếp; tài khoản vẫn còn (SQLite). Trận đang chạy không bị ảnh hưởng. Đã kiểm thử.
 - Danh sách phòng không phân trang (≤ 64 phòng, vừa một khung).
 - Không reconnect vào trận; rời trận = đóng kết nối.

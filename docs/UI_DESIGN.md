@@ -34,7 +34,7 @@ Chỉ triển khai Battlefield chạy được cùng các popup mock cần để
 
 ## Màn hình còn lại (thiết kế, chưa triển khai)
 
-- **Main Menu/Login/Lobby/Team Selection:** form/list có focus rõ và lỗi nhập liệu nằm tại vùng thao tác.
+- **Main Menu (nickname)/Lobby/Team Selection:** form/list có focus rõ và lỗi nhập liệu nằm tại vùng thao tác.
 - **Instructions:** hướng dẫn điều khiển và quy tắc đã được xác nhận trước khi vào trận.
 - **Quiz:** câu hỏi, lựa chọn, trạng thái gửi và phản hồi server; không tự xác định kết quả.
 - **Inventory/Shop:** mở theo ngữ cảnh, nêu giá và phản hồi server; không ghim shop cố định.
@@ -49,7 +49,7 @@ WASD hoặc phím mũi tên di chuyển; `Q` mở Quiz khi đang ở mỏ; `F` m
 
 `make term` → `build/cq_term [--host IPv4] [--port N] [--renderer=…] [--debug]`. **`make ui-demo` giữ nguyên là bản mock độc lập, không dùng mạng**; hai chương trình phân biệt rõ: thanh đầu của client thật có chữ `REAL CLIENT server <host>:<port>` và `User: <tên>`, còn demo giữ header mock ("Match #003").
 
-**Màn hình:** Main Menu (Login / Register / Game Instructions / Quit, tranh lâu đài ASCII), Login, Register (mật khẩu hiển thị `*`), Lobby (bảng phòng thật: ID, tên, chủ phòng, người/sức chứa, Waiting / In Game; server đẩy cập nhật), Create Room, Waiting Room (thành viên, đội, Ready, dấu `*` chủ phòng; chỉ **chủ phòng** thấy `[Enter] START MATCH`), Team Selection (đội, số chỗ n/3, tên thành viên), Game Instructions, Battlefield.
+**Màn hình:** Main Menu (ô Player Name, PLAY GAME, Game Instructions, Quit, tranh lâu đài ASCII, trạng thái kết nối/lỗi; không còn Login/Register/mật khẩu), Lobby (bảng phòng thật: ID, tên, chủ phòng, người/sức chứa, Waiting / In Game; server đẩy cập nhật), Create Room, Waiting Room (thành viên, đội, Ready, dấu `*` chủ phòng; chỉ **chủ phòng** thấy `[Enter] START MATCH`), Team Selection (đội, số chỗ n/3, tên thành viên), Game Instructions, Battlefield.
 
 **Phím:** mũi tên/Enter/Esc; Menu `W/S`; Lobby `C` tạo, `R` làm mới, `Esc/L` đăng xuất; Phòng `T` đội, `R` Ready, `Enter` start, `L/Esc` rời; Đội `1–3` vào, `0/X` bỏ đội; Battlefield như mock, `Esc` rời trận (đóng kết nối, về Menu).
 
@@ -78,3 +78,9 @@ WASD hoặc phím mũi tên di chuyển; `Q` mở Quiz khi đang ở mỏ; `F` m
 
 ## Phase 6: UI nhiều người
 `Enter` trên Battlefield mở **CHAT ĐỘI** (popup trung tâm, 8 dòng gần nhất, ô nhập UTF-8; mọi phím là chữ nên không di chuyển nhân vật; `Enter` gửi, `Esc` đóng). Tin mới khi popup đóng hiện ở Match Log. Popup quiz chiếm lâu đài tự đóng khi lâu đài đổi trạng thái. Thông báo `RATE_LIMITED`/`INVALID_INPUT` hiển thị tiếng Việt. Smoke test: `tools/ui_multiplayer_smoke.sh` (3 client tmux Half Block; Sixel không được kiểm tra).
+
+## Chọn renderer (cq_term và ui_demo dùng chung `backend_detect()`)
+`--renderer=auto` (mặc định): hỏi terminal bằng DA1/XTWINOPS, dùng Sixel nếu báo hỗ trợ, nếu không dùng Half Block. `--renderer=halfblock` (hoặc `half-block`) ép Half Block. `--renderer=sixel` ép Sixel; nếu không dùng được thì thoát mã 2 với lý do, không lùi âm thầm. `--debug` in `backend=… cell=… DA1=…` ở dòng cuối màn hình. Không dùng `--renderer=halfblock` khi muốn xem đồ họa Sixel.
+
+## Di chuyển, vùng tương tác và --debug
+Bản đồ logic duy nhất: `src/common/game_map.c` (`gm_sites`, `gm_site_near`, `GE_INTERACT_RADIUS`); `locations[]` của UI trùng toạ độ (kiểm trong `test_game`). `current_location()` của UI gọi đúng `gm_site_near` nên Contextual Panel, nhãn nổi bật và phím Q dùng cùng quy tắc với server; ra khỏi vùng panel tự về trạng thái thường. Di chuyển: một `MOVE_REQUEST` đang chờ tại một thời điểm; phím nhấn trong lúc chờ chỉ giữ **hướng mới nhất** và được gửi ngay khi bước trước đã được server xác nhận (đã đáp xuống ô đích) và hết cooldown — giữ phím không mất bước vì cooldown, nhả phím không còn bước tồn đọng, chat/quiz hủy hàng đợi. `--debug` thêm dòng cuối: `backend=sixel | player=(12,8) | v=<phiên bản> | nearest=C1 | distance=1 | interact=yes | move=ok(12,8) | act=quiz-data`.

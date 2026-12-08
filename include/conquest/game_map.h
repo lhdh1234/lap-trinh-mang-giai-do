@@ -12,6 +12,12 @@ extern const GmSite gm_sites[GM_SITES];            /* 0..5 = M1..M6, 6..8 = C1..
 bool gm_in_bounds(int x, int y);
 /* Địa điểm đứng đúng trên ô (x,y), hoặc -1. */
 int gm_site_at(int x, int y);
+/* Địa điểm GẦN NHẤT trong vùng tương tác của ô (x,y) (khoảng cách Chebyshev <= GE_INTERACT_RADIUS), hoặc -1.
+ * Hòa khoảng cách -> chỉ số nhỏ hơn. *dist (nếu khác NULL) = khoảng cách tới địa điểm đó (hoặc tới địa điểm gần nhất nếu ngoài vùng).
+ * Server dùng hàm này để xác thực; client dùng đúng hàm này để gợi ý: không có hai bản luật. */
+int gm_site_near(int x, int y, int *dist);
+/* Địa điểm gần nhất bất kể có trong vùng tương tác hay không (dùng cho debug/gợi ý). */
+int gm_site_nearest(int x, int y, int *dist);
 /* Một bước hợp lệ: đích trong bản đồ và cách ô hiện tại đúng 1 ô theo 4 hướng. */
 bool gm_step_ok(int fx, int fy, int tx, int ty);
 #endif

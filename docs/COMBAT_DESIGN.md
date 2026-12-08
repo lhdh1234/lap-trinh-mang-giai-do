@@ -35,7 +35,7 @@ Server gửi bảng này một lần (`ITEM_CATALOG`) sau snapshot; client dựn
 
 ## 4. Quiz chiếm lâu đài
 
-`game_interact` khi người chơi đứng ở lâu đài: kiểm tra vị trí (không chiếm từ xa), `owner != đội mình`, `def == 0`; cấp phiên (`QUIZ_DATA`, `mine = 6..8`). `game_answer` chấm theo câu hỏi **đã cấp** (`quiz_qid`) và kiểm tra lại điều kiện (`version`, chủ, `def`) tại thời điểm trả lời → `STALE` nếu đã đổi. Đúng và còn hợp lệ → đổi chủ, thay câu mới khác câu vừa dùng, `castle_changed` (tăng version, **hủy mọi phiên quiz đang mở của lâu đài đó**). Hai đội cùng trả lời đúng: server xử lý tuần tự, đội đến trước thắng, đội kia nhận `NO_QUIZ`. Đáp án đúng/lời giải không bao giờ có trong payload (test kiểm tra độ dài chính xác).
+`game_interact` khi người chơi ở trong vùng tương tác của lâu đài (`gm_site_near`, xem `REQUIREMENTS.md`): kiểm tra vị trí (không chiếm từ xa), `owner != đội mình`, `def == 0`; cấp phiên (`QUIZ_DATA`, `mine = 6..8`). `game_answer` chấm theo câu hỏi **đã cấp** (`quiz_qid`) và kiểm tra lại điều kiện (`version`, chủ, `def`) tại thời điểm trả lời → `STALE` nếu đã đổi. Đúng và còn hợp lệ → đổi chủ, thay câu mới khác câu vừa dùng, `castle_changed` (tăng version, **hủy mọi phiên quiz đang mở của lâu đài đó**). Hai đội cùng trả lời đúng: server xử lý tuần tự, đội đến trước thắng, đội kia nhận `NO_QUIZ`. Đáp án đúng/lời giải không bao giờ có trong payload (test kiểm tra độ dài chính xác).
 
 ## 5. Vàng và tick
 

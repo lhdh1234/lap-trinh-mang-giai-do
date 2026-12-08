@@ -82,7 +82,7 @@ Malformed frames or unsupported versions receive a protocol error when safe to r
 Chi tiết: `LOBBY_DESIGN.md`. Ranh giới được giữ nguyên:
 
 - **Network:** `worker.c` (lõi poll/framing dùng chung), `supervisor.c`, `ipc.c`. Không biết luật.
-- **Logic lobby (không phải luật chơi):** `rooms.c` (phòng/đội/Ready, thuần, không I/O), `accounts.c` (SQLite + Argon2id), `lobby.c` (session, lệnh, máy trạng thái bắt đầu trận), `match.c` (bootstrap).
+- **Logic lobby (không phải luật chơi):** `rooms.c` (phòng/đội/Ready, thuần, không I/O), `lobby.c` (Guest Session, registry nickname, lệnh, máy trạng thái bắt đầu trận), `match.c` (bootstrap).
 - **Client:** `client_model.c` (mô hình thuần, dùng chung UI và test) → `ui_client.c` (màn hình + bàn phím) → renderer Phase 1 (không đổi trừ hai dòng header). UI không chứa luật.
 - Server có hai chế độ: `--mode lobby` (mặc định) và `--mode echo` (Phase 2, để hồi quy). Tiến trình: 1 supervisor, 1 Lobby Worker, N Match Worker.
 - Mọi thông số (đội, sức chứa, giới hạn nhập, timeout chuyển giao) ở `lobby_config.h`.

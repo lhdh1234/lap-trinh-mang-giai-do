@@ -27,7 +27,8 @@ typedef enum {
     IPC_HANDOFF_DONE,     /* lobby -> supervisor -> match worker: IpcMatchInfo{match_id, code = member count} */
     IPC_HANDOFF_ACK,      /* match worker -> supervisor -> lobby: IpcMatchInfo{room_id, match_id} */
     IPC_MEMBER_LEFT,      /* supervisor -> lobby: a handed-off member's connection ended (session id) */
-    IPC_MATCH_ENDED       /* supervisor -> lobby: IpcMatchInfo{room_id, match_id} */
+    IPC_MATCH_ENDED,      /* supervisor -> lobby: IpcMatchInfo{room_id, match_id} */
+    IPC_MEMBER_SYNC       /* supervisor -> (new) lobby: IpcMember of a player already inside a running match */
 } IpcType;
 
 typedef enum { IPC_FAIL_FORK = 1, IPC_FAIL_BUSY, IPC_FAIL_INIT, IPC_FAIL_DIED } IpcFail;
@@ -35,6 +36,8 @@ typedef enum { IPC_FAIL_FORK = 1, IPC_FAIL_BUSY, IPC_FAIL_INIT, IPC_FAIL_DIED } 
 typedef struct { uint32_t room_id, match_id, worker_pid, code; } IpcMatchInfo;
 /* Followed in the data block by `leftover_len` bytes the lobby had already read from the socket but not yet processed. */
 typedef struct { uint32_t match_id, user_id, leftover_len; uint8_t team; char name[LB_USER_MAX + 1]; } IpcHandoff;
+
+typedef struct { uint32_t user_id, match_id; char name[LB_USER_MAX + 1]; } IpcMember;
 
 #define IPC_DATA_MAX (sizeof(IpcHandoff) + CQ_HDR_LEN + CQ_MAX_PAYLOAD)
 typedef struct { uint8_t type; uint32_t session; uint32_t len; uint8_t data[IPC_DATA_MAX]; } IpcMsg;

@@ -4,7 +4,7 @@ Nguồn yêu cầu: `REQUIREMENTS.md` (mục "Yêu cầu đã nêu", bảng vậ
 
 | Mã | Yêu cầu | Triển khai | Bằng chứng | TT | Ghi chú / hạn chế |
 | --- | --- | --- | --- | --- | --- |
-| R1 | Tài khoản, session, đăng nhập | `accounts.c` (SQLite + Argon2id/libsodium), `lobby.c` | `test-lobby` (accounts 35 + integration 204), `test-security` | ◐ | Cách quản lý tài khoản là chính sách demo (#7). **Không có TLS**: mật khẩu rõ trên mạng. |
+| R1 | Phiên người chơi (Guest Session, nickname) | `lobby.c`, `lobby_proto.c` (`lb_normalize_name`), `supervisor.c` (`MemberRec`) | `test-lobby` (names 48 + integration 229), `test-security` | ◐ | Cách vào game là chính sách demo (#7); **danh tính không được xác minh**, không TLS. |
 | R2 | Phòng, chia đội, tối đa 3 người/đội, Ready, Start | `rooms.c`, `lobby.c`, `lobby_config.h` (`LB_TEAM_SIZE`=3) | `test-lobby` (rooms 130 check) | ◐ | Số đội = 3, số người tối đa 9: chính sách demo (#6). |
 | R3 | Bàn giao cả phòng sang Match Worker | `supervisor.c`, `ipc.c`, `lobby.c`, `match.c` | `test-lobby` (hand-off, rò fd/zombie) | ✔ | |
 | R4 | 6 mỏ M1–M6, 3 lâu đài C1–C3 | `game_map.c` (`GM_MINES`, `GM_CASTLES`) | `test-game` | ✔ | Kích thước/địa hình bản đồ là chính sách demo (#8). |

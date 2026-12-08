@@ -15,8 +15,8 @@ build/cq_term --host 127.0.0.1 --port 5555 [--renderer=auto|sixel|halfblock] [--
 ```
 Mở mỗi người chơi một terminal. `auto` dùng Sixel nếu terminal hỗ trợ, nếu không dùng Half Block. Cần terminal UTF-8, tối thiểu khoảng 100×30 để hình đẹp.
 
-## 3. Đăng ký, đăng nhập
-Main Menu: `↑/↓` (hoặc `w/s`) chọn, `Enter` xác nhận: **Login**, **Register**, **Game Instructions**, **Quit**. Nhập tên người dùng và mật khẩu (`Enter` để sang ô tiếp/gửi, `Esc` quay lại). Hãy dùng tài khoản thử: **chưa có TLS**, mật khẩu đi qua mạng ở dạng rõ.
+## 3. Vào game bằng nickname
+Main Menu: gõ **Player Name** (3–20 ký tự, có thể dùng tiếng Việt có dấu), `Enter` hoặc chọn **PLAY GAME** để vào Lobby; `↑/↓` chọn **Game Instructions**/**Quit**. Tên đang có người dùng bị từ chối (`NAME_ALREADY_IN_USE`) và bạn ở lại màn hình nhập tên. Không có mật khẩu: **tên chỉ là tên hiển thị, danh tính không được xác minh**, và chưa có TLS — chỉ dùng trên localhost/LAN tin cậy.
 
 ## 4. Phòng
 Lobby: `C` tạo phòng (nhập tên, `Enter`), `↑/↓` chọn phòng + `Enter` tham gia, `R` làm mới, `L`/`Esc` đăng xuất.
@@ -31,7 +31,7 @@ Trong phòng: `R` bật/tắt Ready; **chủ phòng** nhấn `Enter` (hoặc `G`
 Battlefield: `W A S D` hoặc phím mũi tên, mỗi phím một ô. Server quyết định ô có hợp lệ; nếu bị từ chối sẽ có thông báo ở Match Log.
 
 ## 8–9. Câu đố và khai thác
-Đứng đúng ô của mỏ **M1–M6**, nhấn `Q`, chọn loại tài nguyên `1` Gỗ / `2` Đá / `3` Sắt, rồi trả lời `A–D` (hoặc `1–4`). Đúng → đội nhận **quyền khai thác** loại đó ở mỏ đó; mỗi tick (30 s ở cấu hình chính thức) đội nhận +30 gỗ / +15 đá / +5 sắt cho mỗi quyền. Sai → không phạt, câu hỏi đổi. Di chuyển khi đang có câu đố sẽ hủy phiên.
+Đi tới **gần** mỏ **M1–M6** (trong 4 ô; địa điểm được làm nổi bật và thanh Match Log báo "Đã đến gần …"), nhấn `Q`, chọn loại tài nguyên `1` Gỗ / `2` Đá / `3` Sắt, rồi trả lời `A–D` (hoặc `1–4`). Đúng → đội nhận **quyền khai thác** loại đó ở mỏ đó; mỗi tick (30 s ở cấu hình chính thức) đội nhận +30 gỗ / +15 đá / +5 sắt cho mỗi quyền. Sai → không phạt, câu hỏi đổi. Di chuyển khi đang có câu đố sẽ hủy phiên.
 
 ## 10–11. Shop và Inventory
 Đứng ở lâu đài (C1–C3): `F` mở Shop; `1–7` mua vật phẩm tương ứng; `+` đổi số lượng 1/5/10; `Esc` đóng. `B` mở/đóng Kho (kho **chung theo đội**): `1–7` chọn vật phẩm, `Enter` dùng ngay (xây nếu là công trình, tấn công nếu là vũ khí). Bảng giá lấy từ server (đúng 7 vật phẩm: Fence, Wood Wall, Stone Wall, Legend Wall, Ballista, Catapult, Cannon).
@@ -66,7 +66,9 @@ Hết giờ: popup **KẾT QUẢ TRẬN ĐẤU**. `Esc` rời trận (đóng k�
 | Kho | `1–7` chọn, `Enter` dùng, `B` đóng |
 
 ## Lỗi kết nối và giới hạn
-- Mất kết nối: client báo lỗi và quay về menu; **chưa có reconnect** — đăng nhập và vào lại (trận đang chạy không cho vào lại). Người rời giữa trận bị đánh dấu offline, kho/tài nguyên đội giữ nguyên, trận tiếp tục.
+- Mất kết nối: client báo lỗi và quay về menu; **chưa có reconnect** — nhập lại nickname để vào lại Lobby (trận đang chạy không cho vào lại; tên được giữ cho đến khi kết nối cũ được giải phóng). Người rời giữa trận bị đánh dấu offline, kho/tài nguyên đội giữ nguyên, trận tiếp tục.
 - Lệnh bị từ chối (sai vị trí, thiếu tài nguyên, trận kết thúc…) hiển thị tiếng Việt ở Match Log, kết nối không bị đóng.
 - Server đóng kết nối nếu gửi dữ liệu sai giao thức hoặc đọc quá chậm.
-- Giới hạn: không TLS; đăng ký tối đa 20 lần/phút/IP; một phòng tối đa 9 người; Sixel chưa kiểm tra trên Windows Terminal thật.
+- Giới hạn: không TLS, không xác thực; tạo phiên tối đa 40 lần/phút/IP; một phòng tối đa 9 người; Sixel chưa kiểm tra trên Windows Terminal thật.
+
+**Gần địa điểm nào thì Q tương tác với địa điểm đó:** mỏ → bảng chọn tài nguyên rồi câu đố; lâu đài trung lập hoặc của đối phương không phòng thủ → câu đố chiếm thành; lâu đài đối phương còn phòng thủ → báo cần phá phòng thủ trước (`T`); lâu đài của đội mình → báo thuộc đội bạn. Ngoài vùng: "Hãy đến gần một mỏ hoặc lâu đài để tương tác." Giữ phím di chuyển liên tục được; khi đang chat hoặc trả lời câu đố, phím không di chuyển nhân vật. Chạy với `--debug` để thấy dòng chẩn đoán `backend=… | player=(x,y) | nearest=… | distance=… | interact=yes/no`.

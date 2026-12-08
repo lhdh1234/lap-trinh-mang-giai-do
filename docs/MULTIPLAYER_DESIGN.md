@@ -43,3 +43,7 @@ Công cụ riêng `tests/stress_game.c` (`make stress-game`, tách khỏi `cq_st
 
 ## 10. Giới hạn
 Chưa reconnect/phục hồi phiên; chưa chat riêng/toàn trận; chat không lưu; Sixel trên Windows Terminal thật chưa kiểm tra; số đo hiệu năng chỉ trên loopback; số client lớn nhất đã đo là 99 (11 trận).
+
+## Ghi chú Guest Session
+
+Người chơi vào trận bằng nickname (Guest Session). Nickname và Player ID do server cấp được chuyển nguyên vẹn sang Match Worker cùng fd (`SCM_RIGHTS`); trong trận không có đường nào để client đổi tên/ID/đội. Không có reconnect vào trận đang chạy: sau khi mất kết nối người chơi nhập lại nickname (tên được giữ đến khi kết nối cũ được giải phóng).

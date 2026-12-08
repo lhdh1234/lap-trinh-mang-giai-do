@@ -41,12 +41,12 @@ bool cq_payload_valid(uint8_t type, const uint8_t *payload, size_t len) {
     case CQ_ERROR:      return len >= 2 && len <= 2 + CQ_ERROR_TEXT_MAX;
     case CQ_DISCONNECT: return len <= CQ_DISCONNECT_MAX;
     /* Phase 3: only cheap size checks here; the field-level parse is lobby_proto.c and fails with INVALID_INPUT. */
-    case CQ_REGISTER:
-    case CQ_LOGIN:      return len >= 2 && len <= 2 + LB_USER_MAX + LB_PASS_MAX;
-    case CQ_LOGOUT: case CQ_LIST_ROOMS: case CQ_LEAVE_ROOM: case CQ_LEAVE_TEAM:
+    case CQ_RESERVED_8: return false;                         /* REGISTER đã bị loại bỏ */
+    case CQ_GUEST_JOIN: return len >= 2 && len <= 1 + LB_USER_MAX;
+    case CQ_GUEST_LEAVE: case CQ_LIST_ROOMS: case CQ_LEAVE_ROOM: case CQ_LEAVE_TEAM:
     case CQ_READY: case CQ_NOT_READY: return len == 0;
     case CQ_START_MATCH: return len <= 1;                     /* 1 byte = cờ "start test" (chỉ có tác dụng với --dev-user) */
-    case CQ_AUTH_OK:    return len >= 5 && len <= 5 + LB_USER_MAX;
+    case CQ_GUEST_JOINED: return len >= 5 && len <= 5 + LB_USER_MAX;
     case CQ_OK:         return len == 1;
     case CQ_ROOM_LIST:  return len >= 2;
     case CQ_CREATE_ROOM: return len >= 1 && len <= 1 + LB_ROOM_NAME_MAX;
@@ -93,7 +93,7 @@ CqErrorCode cq_error_for_parse(CqParse p) {
 
 const char *cq_type_name(uint8_t type) {
     static const char *const names[] = { "?", "HELLO", "WELCOME", "PING", "PONG", "ECHO", "ERROR", "DISCONNECT",
-        "REGISTER", "LOGIN", "LOGOUT", "AUTH_OK", "OK", "LIST_ROOMS", "ROOM_LIST", "CREATE_ROOM", "JOIN_ROOM",
+        "RESERVED_8", "GUEST_JOIN", "GUEST_LEAVE", "GUEST_JOINED", "OK", "LIST_ROOMS", "ROOM_LIST", "CREATE_ROOM", "JOIN_ROOM",
         "LEAVE_ROOM", "ROOM_STATE", "JOIN_TEAM", "LEAVE_TEAM", "READY", "NOT_READY", "START_MATCH",
         "MATCH_STARTED", "MATCH_BOOTSTRAP", "SERVER_EVENT", "GAME_SNAPSHOT", "MOVE_REQUEST", "MOVE_RESULT",
         "PLAYER_MOVED", "INTERACT_REQUEST", "QUIZ_DATA", "QUIZ_ANSWER", "QUIZ_RESULT", "MINING_RIGHT_UPDATED",

@@ -16,23 +16,20 @@
 #include <unistd.h>
 
 /* ---------- server control ---------- */
-typedef struct { pid_t pid; int port; char db[160]; } Srv;
+typedef struct { pid_t pid; int port; } Srv;
 static pid_t g_started[64];
-static int g_nstarted, g_seq;
+static int g_nstarted;
 static void kill_leftovers(void) { for (int i = 0; i < g_nstarted; i++) kill(g_started[i], SIGKILL); }
 
 static Srv srv_start(const char *args) {
     const char *bin = getenv("CQ_SERVER_BIN");
     if (!bin) bin = "build/cq_server";
-    Srv s = { 0, 0, "" };
-    snprintf(s.db, sizeof(s.db), "build/test-match-%d-%d.db", (int)getpid(), g_seq++);
-    unlink(s.db);
+    Srv s = { 0, 0 };
     char copy[512];
     snprintf(copy, sizeof(copy), "%s", args);
     char *argv[40];
     int n = 0;
-    argv[n++] = (char *)bin; argv[n++] = "--port"; argv[n++] = "0"; argv[n++] = "--pwhash-fast";
-    argv[n++] = "--db"; argv[n++] = s.db; argv[n++] = "--worker-idle-ms"; argv[n++] = "30000";
+    argv[n++] = (char *)bin; argv[n++] = "--port"; argv[n++] = "0"; argv[n++] = "--worker-idle-ms"; argv[n++] = "30000";
     for (char *t = strtok(copy, " "); t && n < 38; t = strtok(NULL, " ")) argv[n++] = t;
     argv[n] = NULL;
     int pfd[2];
@@ -78,7 +75,6 @@ static int srv_stop(Srv *s, int sig, int timeout_ms) {
         }
         usleep(10000);
     }
-    unlink(s->db);
     return result;
 }
 
@@ -143,8 +139,7 @@ static Client *cnew(Srv *s) {
 static int call(Client *c, uint32_t req) { return cl_call(c, req, 4000); }
 static Client *login_as(Srv *s, const char *name) {
     Client *c = cnew(s);
-    if (call(c, cl_register(c, name, "secret-pw")) != CQ_OK) printf("  register '%s' failed: %s\n", name, c->error_text);
-    if (call(c, cl_login(c, name, "secret-pw")) != CQ_AUTH_OK) printf("  login '%s' failed: %s\n", name, c->error_text);
+    if (call(c, cl_join_guest(c, name)) != CQ_GUEST_JOINED) printf("  join '%s' failed: %s\n", name, c->error_text);
     return c;
 }
 static void cfree(Client *c) { if (!c) return; cl_close(c, false); free(c); }

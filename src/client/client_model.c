@@ -210,12 +210,11 @@ static void apply(Client *c, const NcEvent *e) {
         }
         return;
     case CQ_ECHO: return;
-    case CQ_AUTH_OK:
-        if (lb_unpack_auth_ok(e->payload, e->plen, &c->user_id, c->username)) c->logged_in = true;
+    case CQ_GUEST_JOINED:
+        if (lb_unpack_guest_joined(e->payload, e->plen, &c->user_id, c->username)) c->logged_in = true;
         break;
     case CQ_OK:
-        if (e->payload[0] == CQ_REGISTER) c->registered_ok = true;
-        else if (e->payload[0] == CQ_LOGOUT) { c->logged_in = false; c->user_id = 0; c->username[0] = 0; reset_room(c); c->nrooms = 0; }
+        if (e->payload[0] == CQ_GUEST_LEAVE) { c->logged_in = false; c->user_id = 0; c->username[0] = 0; reset_room(c); c->nrooms = 0; }
         else if (e->payload[0] == CQ_LEAVE_ROOM) reset_room(c);
         break;
     case CQ_ROOM_LIST: {
@@ -309,17 +308,12 @@ void cl_keepalive(Client *c, int every_ms) {
 
 static uint32_t send_type(Client *c, uint8_t type, const uint8_t *p, size_t n) { return nc_send(&c->nc, type, p, n); }
 
-uint32_t cl_register(Client *c, const char *user, const char *pass) {
-    uint8_t b[2 + LB_USER_MAX + LB_PASS_MAX + 8];
-    size_t n = lb_pack_credentials(b, sizeof(b), user, pass);
-    return n ? send_type(c, CQ_REGISTER, b, n) : 0;
+uint32_t cl_join_guest(Client *c, const char *name) {
+    uint8_t b[2 + LB_USER_MAX + 8];
+    size_t n = lb_pack_guest_join(b, sizeof(b), name);
+    return n ? send_type(c, CQ_GUEST_JOIN, b, n) : 0;
 }
-uint32_t cl_login(Client *c, const char *user, const char *pass) {
-    uint8_t b[2 + LB_USER_MAX + LB_PASS_MAX + 8];
-    size_t n = lb_pack_credentials(b, sizeof(b), user, pass);
-    return n ? send_type(c, CQ_LOGIN, b, n) : 0;
-}
-uint32_t cl_logout(Client *c) { return send_type(c, CQ_LOGOUT, NULL, 0); }
+uint32_t cl_guest_leave(Client *c) { return send_type(c, CQ_GUEST_LEAVE, NULL, 0); }
 uint32_t cl_list_rooms(Client *c) { return send_type(c, CQ_LIST_ROOMS, NULL, 0); }
 uint32_t cl_create_room(Client *c, const char *name) {
     uint8_t b[LB_ROOM_NAME_MAX + 4];

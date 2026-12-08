@@ -1,6 +1,7 @@
-/* Lobby role: authentication, sessions, rooms, teams, ready and the start of a match.
+/* Lobby role: guest sessions (nickname), rooms, teams, ready and the start of a match.
  * Runs inside the common worker loop (worker.c): all state below is owned by that single thread, so every
- * command is applied atomically and in order. Room/team rules live in rooms.c, account storage in accounts.c.
+ * command is applied atomically and in order. Room/team rules live in rooms.c. There is no account database: a session lives as long as its connection
+ * (or, after the hand-off, as long as the match worker keeps the connection; the supervisor remembers those players).
  *
  * Match start (see docs/LOBBY_DESIGN.md for the full state machine):
  *   phase 1  START_MATCH accepted, members frozen, MATCH_REQ sent to the supervisor (it forks the match worker)
@@ -9,28 +10,26 @@
  *   phase 4  ACK: our copies are closed, the room is IN_GAME
  * Failures before phase 3 roll the room back to WAITING; after the point of no return the connections are
  * the match worker's, and a dying worker simply closes them. */
-#include "conquest/accounts.h"
 #include "conquest/rooms.h"
 #include "worker_core.h"
 #include <errno.h>
-#include <sodium.h>
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 
 typedef struct Session {
     uint32_t sid;                 /* connection session id assigned by the supervisor (unique per server run) */
-    uint32_t user_id;             /* 0 = not logged in. Set only from the account database, never from client data */
+    uint32_t user_id;             /* Player ID, 0 = no guest session yet. Assigned by the server only, never taken from client data */
     char name[LB_USER_MAX + 1];
     Conn *conn;                   /* NULL once handed to a match worker */
     bool in_match;
 } Session;
 
-typedef struct { char ip[32]; int fails, regs; int64_t window_start, blocked_until, last_seen; } IpRate;
+typedef struct { char ip[32]; int joins; int64_t window_start, last_seen; } IpRate;
 enum { RATE_SLOTS = 128 };
 
 typedef struct {
-    Accounts *acc;
+    uint32_t uid_next;            /* next Player ID: (lobby generation << 20) | counter, so ids never repeat after a lobby restart */
     Rooms rooms;
     Session **sess;
     int nsess, capsess;
@@ -45,10 +44,6 @@ enum { PH_NONE = 0, PH_REQ = 1, PH_DRAIN = 2, PH_SENT = 3, PH_DONE = 4 };
 /* ---------- small helpers ---------- */
 static Session *session_by_sid(Lobby *l, uint32_t sid) {
     for (int i = 0; i < l->nsess; i++) if (l->sess[i]->sid == sid) return l->sess[i];
-    return NULL;
-}
-static Session *session_by_user(Lobby *l, uint32_t user_id) {
-    for (int i = 0; i < l->nsess; i++) if (l->sess[i]->user_id == user_id) return l->sess[i];
     return NULL;
 }
 static void session_remove(Lobby *l, Session *s) {
@@ -113,7 +108,7 @@ static IpRate *rate_get(Lobby *l, const Conn *c, int64_t now, int window_ms) {
     for (int i = 0; i < RATE_SLOTS; i++) {
         IpRate *r = &l->rate[i];
         if (r->ip[0] && !strcmp(r->ip, ip)) {
-            if (now - r->window_start > window_ms) { r->fails = r->regs = 0; r->window_start = now; }
+            if (now - r->window_start > window_ms) { r->joins = 0; r->window_start = now; }
             r->last_seen = now;
             return r;
         }
@@ -125,62 +120,30 @@ static IpRate *rate_get(Lobby *l, const Conn *c, int64_t now, int window_ms) {
     return oldest;
 }
 
-/* ---------- authentication ---------- */
-static void do_register(Worker *w, Conn *c, Session *s, uint32_t req, const uint8_t *pl, size_t n) {
+/* ---------- guest session ---------- */
+static void do_join(Worker *w, Conn *c, Session *s, uint32_t req, const uint8_t *pl, size_t n) {
     Lobby *l = L(w);
-    if (s->user_id) { conn_reply_error(w, c, req, CQ_E_ALREADY_AUTHENTICATED, "log out before registering another account"); return; }
+    if (s->user_id) { conn_reply_error(w, c, req, CQ_E_ALREADY_JOINED, "this connection already has a guest session"); return; }
     int64_t now = cq_now_ms();
-    IpRate *rt = rate_get(l, c, now, w->cfg->auth_window_ms);
-    if (now < rt->blocked_until || ++rt->regs > w->cfg->register_limit) { conn_reply_error(w, c, req, CQ_E_RATE_LIMITED, "too many attempts, try again later"); return; }
-    char user[LB_USER_MAX + 1], pass[LB_PASS_MAX + 1];
-    size_t ul, plen;
-    if (!lb_unpack_credentials(pl, n, user, pass, &ul, &plen)) { conn_reply_error(w, c, req, CQ_E_INVALID_INPUT, "malformed request"); return; }
-    AccResult r = accounts_register(l->acc, user, ul, pass, plen);
-    sodium_memzero(pass, sizeof(pass));
-    switch (r) {
-    case ACC_OK: logger_log(w->lg, LOG_INFO, "session %u: registered account '%s'", s->sid, user); send_ok(w, c, req, CQ_REGISTER); break;
-    case ACC_TAKEN: conn_reply_error(w, c, req, CQ_E_USERNAME_TAKEN, "that username is already taken"); break;
-    case ACC_BAD_INPUT: conn_reply_error(w, c, req, CQ_E_INVALID_INPUT, "username: 3-20 letters, digits or _; password: 6-64 characters"); break;
-    default: logger_log(w->lg, LOG_ERROR, "register failed (database or hashing error)"); conn_reply_error(w, c, req, CQ_E_INTERNAL, "server error, try again"); break;
+    IpRate *rt = rate_get(l, c, now, w->cfg->join_window_ms);
+    if (++rt->joins > w->cfg->join_limit) { conn_reply_error(w, c, req, CQ_E_RATE_LIMITED, "too many join attempts, try again in a moment"); return; }
+    char raw[LB_USER_MAX + 1], name[LB_USER_MAX + 1], key[LB_USER_MAX + 1], okey[LB_USER_MAX + 1];
+    size_t rl;
+    if (!lb_unpack_guest_join(pl, n, raw, &rl)) { conn_reply_error(w, c, req, CQ_E_INVALID_INPUT, "malformed request"); return; }
+    if (!lb_normalize_name(raw, rl, name)) { conn_reply_error(w, c, req, CQ_E_INVALID_INPUT, "nickname must be 3-20 letters, digits, space, _ or -"); return; }
+    lb_name_key(name, key);
+    for (int i = 0; i < l->nsess; i++) {                 /* includes sessions that were handed to a match worker (conn == NULL): their names stay reserved */
+        const Session *o = l->sess[i];
+        if (!o->user_id) continue;
+        lb_name_key(o->name, okey);
+        if (!strcmp(key, okey)) { conn_reply_error(w, c, req, CQ_E_NAME_ALREADY_IN_USE, "that nickname is already in use, choose another"); return; }
     }
-}
-
-static void do_login(Worker *w, Conn *c, Session *s, uint32_t req, const uint8_t *pl, size_t n) {
-    Lobby *l = L(w);
-    if (s->user_id) { conn_reply_error(w, c, req, CQ_E_ALREADY_AUTHENTICATED, "this connection is already logged in"); return; }
-    int64_t now = cq_now_ms();
-    IpRate *rt = rate_get(l, c, now, w->cfg->auth_window_ms);
-    if (now < rt->blocked_until) { conn_reply_error(w, c, req, CQ_E_RATE_LIMITED, "too many failed logins, try again later"); return; }
-    char user[LB_USER_MAX + 1], pass[LB_PASS_MAX + 1];
-    size_t ul, plen;
-    if (!lb_unpack_credentials(pl, n, user, pass, &ul, &plen)) { conn_reply_error(w, c, req, CQ_E_INVALID_INPUT, "malformed request"); return; }
-    uint32_t uid = 0;
-    char name[LB_USER_MAX + 1];
-    AccResult r = accounts_login(l->acc, user, ul, pass, plen, &uid, name);
-    sodium_memzero(pass, sizeof(pass));
-    if (r == ACC_BAD_INPUT) { conn_reply_error(w, c, req, CQ_E_INVALID_INPUT, "invalid username or password format"); return; }
-    if (r == ACC_ERROR) { logger_log(w->lg, LOG_ERROR, "login failed (database error)"); conn_reply_error(w, c, req, CQ_E_INTERNAL, "server error, try again"); return; }
-    if (r == ACC_AUTH_FAIL) {
-        if (++rt->fails >= w->cfg->auth_fail_limit) {
-            rt->blocked_until = now + w->cfg->auth_block_ms;
-            rt->fails = 0;
-            logger_log(w->lg, LOG_WARN, "too many failed logins from %s: blocked for %d ms", c->peer, w->cfg->auth_block_ms);
-        }
-        logger_log(w->lg, LOG_INFO, "session %u: failed login for '%s'", s->sid, user);
-        conn_reply_error(w, c, req, CQ_E_AUTH_FAILED, "invalid username or password");        /* same text for unknown user and wrong password */
-        return;
-    }
-    if (session_by_user(l, uid)) {                       /* policy: the first login wins; a second one is refused (see LOBBY_DESIGN.md) */
-        conn_reply_error(w, c, req, CQ_E_ALREADY_LOGGED_IN, "this account is already logged in");
-        return;
-    }
-    rt->fails = 0;
-    s->user_id = uid;
+    s->user_id = l->uid_next++;
     snprintf(s->name, sizeof(s->name), "%s", name);
-    logger_log(w->lg, LOG_INFO, "session %u: user '%s' (id %u) logged in", s->sid, s->name, uid);
-    uint8_t buf[64];
-    size_t len = lb_pack_auth_ok(buf, sizeof(buf), uid, s->name);
-    send_to(w, c, CQ_AUTH_OK, req, buf, len);
+    logger_log(w->lg, LOG_INFO, "session %u: guest '%s' (player id %u) joined", s->sid, s->name, s->user_id);
+    uint8_t buf[96];
+    size_t len = lb_pack_guest_joined(buf, sizeof(buf), s->user_id, s->name);
+    send_to(w, c, CQ_GUEST_JOINED, req, buf, len);
     uint8_t lst[8192];
     size_t ln = pack_list(l, lst, sizeof(lst));
     if (ln) send_to(w, c, CQ_ROOM_LIST, 0, lst, ln);      /* first room list without a request */
@@ -230,7 +193,7 @@ static void finish_room_cmd(Worker *w, Conn *c, uint32_t req, uint8_t type, Room
     if (e != RE_OK) { conn_reply_error(w, c, req, map_room_err(e), room_err_text(e)); return; }
     L(w)->dirty = true;
     LbRoomState st;
-    uint8_t buf[1024];
+    uint8_t buf[2048];
     room_to_state(room, &st);
     size_t n = lb_pack_room_state(buf, sizeof(buf), &st);
     send_to(w, c, CQ_ROOM_STATE, req, buf, n);               /* the requester gets it as the reply */
@@ -398,6 +361,25 @@ static void on_ctl(Worker *w, IpcMsg *m, int fd) {
     case IPC_MATCH_ENDED:
         if (room) destroy_room(w, room, "match ended");
         break;
+    case IPC_MEMBER_SYNC: {                                  /* the supervisor restores the players of running matches after a lobby restart */
+        IpcMember im;
+        if (m->len < sizeof(im) || session_by_sid(l, m->session)) break;
+        memcpy(&im, m->data, sizeof(im));
+        im.name[LB_USER_MAX] = 0;
+        Session *g = calloc(1, sizeof(*g));
+        if (!g) break;
+        if (l->nsess == l->capsess) {
+            int cap = l->capsess ? l->capsess * 2 : 32;
+            Session **p = realloc(l->sess, (size_t)cap * sizeof(*p));
+            if (!p) { free(g); break; }
+            l->sess = p; l->capsess = cap;
+        }
+        g->sid = m->session; g->user_id = im.user_id; g->in_match = true;      /* no connection: only reserves the name and the id */
+        snprintf(g->name, sizeof(g->name), "%s", im.name);
+        l->sess[l->nsess++] = g;
+        logger_log(w->lg, LOG_INFO, "restored '%s' (player id %u) of match %u", g->name, g->user_id, im.match_id);
+        break;
+    }
     default: break;
     }
 }
@@ -409,22 +391,21 @@ static void on_frame(Worker *w, Conn *c, const CqHeader *h, const uint8_t *pl) {
     uint32_t req = h->request_id;
     size_t n = h->payload_len;
     switch (h->type) {
-    case CQ_REGISTER: do_register(w, c, s, req, pl, n); return;
-    case CQ_LOGIN: do_login(w, c, s, req, pl, n); return;
-    case CQ_LOGOUT: case CQ_LIST_ROOMS: case CQ_CREATE_ROOM: case CQ_JOIN_ROOM: case CQ_LEAVE_ROOM:
+    case CQ_GUEST_JOIN: do_join(w, c, s, req, pl, n); return;
+    case CQ_GUEST_LEAVE: case CQ_LIST_ROOMS: case CQ_CREATE_ROOM: case CQ_JOIN_ROOM: case CQ_LEAVE_ROOM:
     case CQ_JOIN_TEAM: case CQ_LEAVE_TEAM: case CQ_READY: case CQ_NOT_READY: case CQ_START_MATCH:
         break;
     default: conn_fail(w, c, CQ_E_BAD_STATE, "message type not accepted from clients"); return;
     }
-    if (!s->user_id) { conn_reply_error(w, c, req, CQ_E_NOT_AUTHENTICATED, "log in first"); return; }
+    if (!s->user_id) { conn_reply_error(w, c, req, CQ_E_NO_SESSION, "enter a nickname first"); return; }
     Room *room = NULL;
     switch (h->type) {
-    case CQ_LOGOUT:
+    case CQ_GUEST_LEAVE:
         leave_room(w, s);
-        logger_log(w->lg, LOG_INFO, "session %u: '%s' logged out", s->sid, s->name);
+        logger_log(w->lg, LOG_INFO, "session %u: guest '%s' left (nickname released)", s->sid, s->name);
         s->user_id = 0;
         s->name[0] = 0;
-        send_ok(w, c, req, CQ_LOGOUT);
+        send_ok(w, c, req, CQ_GUEST_LEAVE);
         return;
     case CQ_LIST_ROOMS: {
         uint8_t buf[8192];
@@ -465,14 +446,10 @@ static void on_frame(Worker *w, Conn *c, const CqHeader *h, const uint8_t *pl) {
 static int lobby_init(Worker *w) {
     Lobby *l = calloc(1, sizeof(*l));
     if (!l) return 1;
-    char err[160];
-    unsigned long long ops = w->cfg->pw_fast ? LB_PW_FAST_OPS : 0;
-    size_t mem = w->cfg->pw_fast ? LB_PW_FAST_MEM : 0;
-    l->acc = accounts_open(w->cfg->db_path, ops, mem, err, sizeof(err));
-    if (!l->acc) { logger_log(w->lg, LOG_ERROR, "cannot open account database '%s': %s", w->cfg->db_path, err); free(l); return 1; }
     rooms_init(&l->rooms);
+    l->uid_next = (w->spec.id << 20) | 1u;                      /* spec.id = lobby generation (supervisor counts restarts) */
     w->app = l;
-    logger_log(w->lg, LOG_INFO, "account database '%s' ready (%ld account(s), Argon2id %s)", w->cfg->db_path, accounts_count(l->acc), w->cfg->pw_fast ? "FAST/TEST cost" : "interactive cost");
+    logger_log(w->lg, LOG_INFO, "lobby ready (guest sessions, generation %u)", w->spec.id);
     return 0;
 }
 
@@ -481,7 +458,6 @@ static void lobby_fini(Worker *w) {
     if (!l) return;
     for (int i = 0; i < l->nsess; i++) free(l->sess[i]);
     free(l->sess);
-    accounts_close(l->acc);
     free(l);
     w->app = NULL;
 }

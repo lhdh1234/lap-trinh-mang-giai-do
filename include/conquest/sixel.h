@@ -17,7 +17,7 @@ extern GraphicsBackend g_backend;
 
 /* Must run before initscr(): queries DA1 (Sixel capability) and CSI 16 t (cell pixels).
  * CONQUEST_RENDERER=sixel|halfblock overrides the automatic choice. */
-void backend_detect(void);
+int backend_detect(void);   /* 0 = ok; -1 = --renderer=sixel ep buoc nhung khong dung duoc (xem g_backend.detail) */
 
 /* Encode an RGB framebuffer as one Sixel DCS string and write it at cell (row,col) (0-based).
  * Pixels inside the exclusion rectangle (pixel coords, ex1/ey1 exclusive) are left transparent. */

@@ -14,6 +14,23 @@ int gm_site_at(int x, int y) {
     return -1;
 }
 
+int gm_site_nearest(int x, int y, int *dist) {
+    int best = -1, bd = 1 << 20;
+    for (int i = 0; i < GM_SITES; i++) {
+        int dx = abs(gm_sites[i].x - x), dy = abs(gm_sites[i].y - y);
+        int d = dx > dy ? dx : dy;
+        if (d < bd) { bd = d; best = i; }
+    }
+    if (dist) *dist = bd;
+    return best;
+}
+
+int gm_site_near(int x, int y, int *dist) {
+    int d, s = gm_site_nearest(x, y, &d);
+    if (dist) *dist = d;
+    return s >= 0 && d <= GE_INTERACT_RADIUS ? s : -1;
+}
+
 bool gm_step_ok(int fx, int fy, int tx, int ty) {
     return gm_in_bounds(fx, fy) && gm_in_bounds(tx, ty) && abs(tx - fx) + abs(ty - fy) == 1;
 }

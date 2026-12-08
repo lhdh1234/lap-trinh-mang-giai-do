@@ -33,8 +33,14 @@ typedef struct {
     int64_t spawn_ms;
 } WorkerSlot;
 
+/* Players that were handed to a match worker. The lobby forgets nothing it needs while it lives (its sessions stay "in match"),
+ * but if the lobby is restarted the supervisor re-announces these (IPC_MEMBER_SYNC) so nicknames/ids stay reserved. */
+typedef struct { bool used; uint32_t session, user_id, match_id; char name[LB_USER_MAX + 1]; } MemberRec;
+
 typedef struct {
     const ServerConfig *cfg;
+    MemberRec *members;                  /* cfg->max_clients entries */
+    uint32_t lobby_gen;                  /* number of lobby workers started so far */
     WorkerSlot *slots;
     int listen_fd, spare_fd, sp[2];
     int total_clients;
@@ -82,11 +88,8 @@ void server_config_defaults(ServerConfig *c) {
     c->worker_idle_ms = CQ_WORKER_IDLE_MS;
     c->shutdown_ms = CQ_SHUTDOWN_GRACE_MS;
     c->mode = MODE_LOBBY;
-    snprintf(c->db_path, sizeof(c->db_path), "%s", LB_DEFAULT_DB);
-    c->auth_fail_limit = LB_AUTH_FAIL_LIMIT;
-    c->register_limit = LB_REGISTER_LIMIT;
-    c->auth_window_ms = LB_AUTH_WINDOW_MS;
-    c->auth_block_ms = LB_AUTH_BLOCK_MS;
+    c->join_limit = LB_JOIN_LIMIT;
+    c->join_window_ms = LB_JOIN_WINDOW_MS;
     c->match_init_ms = LB_MATCH_INIT_MS;
     snprintf(c->qbank_path, sizeof(c->qbank_path), "%s", GE_QBANK_PATH);
     c->tick_ms = c->match_ms = c->move_cooldown_ms = -1;      /* -1 = dùng mặc định trong game_config.h (0 là giá trị hợp lệ cho cooldown) */
@@ -115,7 +118,7 @@ static WorkerSlot *spawn_worker(Sup *s, WorkerRole role, uint32_t room_id, int p
     int sv[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) < 0) { slog("socketpair: %s", strerror(errno)); return NULL; }
     uint32_t match_id = role == WR_LOBBY ? 0 : s->next_match++;
-    WorkerSpec spec = { role, match_id, room_id, role == WR_LOBBY ? s->cfg->max_clients : role == WR_MATCH ? LB_ROOM_CAP : s->cfg->per_worker };
+    WorkerSpec spec = { role, role == WR_LOBBY ? s->lobby_gen + 1 : match_id, room_id, role == WR_LOBBY ? s->cfg->max_clients : role == WR_MATCH ? LB_ROOM_CAP : s->cfg->per_worker };
     fflush(NULL);                                            /* no duplicated stdio buffers in the child */
     pid_t pid = fork();
     if (pid < 0) { slog("fork: %s", strerror(errno)); close(sv[0]); close(sv[1]); return NULL; }
@@ -126,7 +129,7 @@ static WorkerSlot *spawn_worker(Sup *s, WorkerRole role, uint32_t room_id, int p
         close(s->listen_fd); close(s->spare_fd); close(s->sp[0]); close(s->sp[1]); close(sv[0]);
         if (pending_client_fd >= 0) close(pending_client_fd);   /* the client being handed over was accepted before fork(): the child inherited it */
         for (int i = 0; i < s->cfg->max_workers; i++) if (s->slots[i].ctl >= 0) close(s->slots[i].ctl);
-        free(s->pfds); free(s->who); free(s->slots);            /* the child's copies of the supervisor's heap: it never returns there */
+        free(s->pfds); free(s->who); free(s->slots); free(s->members);   /* the child's copies of the supervisor's heap: it never returns there */
 #ifdef __SANITIZE_ADDRESS__
         exit(worker_run(s->cfg, &spec, sv[1]));              /* sanitizer builds: run atexit so LeakSanitizer also checks the worker */
 #else
@@ -140,7 +143,30 @@ static WorkerSlot *spawn_worker(Sup *s, WorkerRole role, uint32_t room_id, int p
     slot->role = role; slot->room_id = room_id; slot->ready = slot->acked = slot->killed = false;
     static const char *const rn[] = { "match worker", "lobby worker", "match worker" };
     slog("forked %s %u (pid %d)%s", rn[role], match_id, (int)pid, role == WR_MATCH ? " for a lobby room" : "");
+    if (role == WR_LOBBY) {
+        s->lobby_gen++;
+        int restored = 0;                                        /* re-announce the players of running matches to the new lobby */
+        for (int i = 0; i < s->cfg->max_clients; i++) {
+            const MemberRec *r = &s->members[i];
+            if (!r->used) continue;
+            IpcMember im = { r->user_id, r->match_id, "" };
+            snprintf(im.name, sizeof(im.name), "%s", r->name);
+            if (ipc_send_data(slot->ctl, IPC_MEMBER_SYNC, r->session, -1, &im, sizeof(im)) == 0) restored++;
+        }
+        if (restored) slog("lobby restarted: %d player(s) of running matches restored", restored);
+    }
     return slot;
+}
+
+/* A match worker is gone: drop its players. If it had adopted them, the lobby must release their nicknames (MEMBER_LEFT). */
+static void notify_lobby(Sup *s, IpcType type, uint32_t session, const void *data, size_t len);
+static void members_sweep(Sup *s, const WorkerSlot *w) {
+    for (int i = 0; i < s->cfg->max_clients; i++) {
+        MemberRec *r = &s->members[i];
+        if (!r->used || r->match_id != w->match_id) continue;
+        if (w->acked && !s->shutting) notify_lobby(s, IPC_MEMBER_LEFT, r->session, NULL, 0);
+        r->used = false;
+    }
 }
 
 static void slot_release(Sup *s, WorkerSlot *w) {
@@ -168,7 +194,8 @@ static void reap_children(Sup *s) {
                 if (w->role == WR_MATCH && s->cfg->mode == MODE_LOBBY && !s->shutting) {
                     IpcMatchInfo mi = { w->room_id, w->match_id, (uint32_t)pid, w->acked ? 0u : (w->ready ? IPC_FAIL_DIED : IPC_FAIL_INIT) };
                     notify_lobby(s, w->acked ? IPC_MATCH_ENDED : IPC_MATCH_FAIL, 0, &mi, sizeof(mi));
-                } else if (w->role == WR_LOBBY && !s->shutting) slog("the lobby worker is gone: it will be restarted for the next client (rooms and sessions are lost)");
+                } else if (w->role == WR_LOBBY && !s->shutting) slog("the lobby worker is gone: it will be restarted for the next client (rooms and guest sessions of the lobby are lost; players inside matches are kept)");
+                if (w->role == WR_MATCH) members_sweep(s, w);
                 slot_release(s, w);
                 break;
             }
@@ -256,7 +283,11 @@ static void sup_on_msg(Sup *s, WorkerSlot *w, IpcMsg *m, int fd) {
             w->clients--; s->total_clients--;
             if (w->clients == 0) w->empty_since = cq_now_ms();
         }
-        if (w->role == WR_MATCH) notify_lobby(s, IPC_MEMBER_LEFT, m->session, NULL, 0);
+        if (w->role == WR_MATCH) {
+            for (int i = 0; i < s->cfg->max_clients; i++)
+                if (s->members[i].used && s->members[i].session == m->session && s->members[i].match_id == w->match_id) s->members[i].used = false;
+            notify_lobby(s, IPC_MEMBER_LEFT, m->session, NULL, 0);
+        }
         break;
     case IPC_MATCH_REQ:
         if (w->role == WR_LOBBY && has_mi) handle_match_req(s, &mi);
@@ -275,7 +306,21 @@ static void sup_on_msg(Sup *s, WorkerSlot *w, IpcMsg *m, int fd) {
         if (m->type == IPC_HANDOFF_DONE && has_mi) match_id = mi.match_id;
         WorkerSlot *t = w->role == WR_LOBBY ? find_match(s, match_id) : NULL;
         if (t && ipc_send_data(t->ctl, (IpcType)m->type, m->session, fd, m->data, m->len) == 0) {
-            if (m->type == IPC_HANDOFF) { if (w->clients > 0) w->clients--; t->clients++; }
+            if (m->type == IPC_HANDOFF) {
+                if (w->clients > 0) w->clients--;
+                t->clients++;
+                IpcHandoff hd;
+                if (m->len >= sizeof(hd)) {                      /* remember who is inside which match (see MemberRec) */
+                    memcpy(&hd, m->data, sizeof(hd));
+                    for (int i = 0; i < s->cfg->max_clients; i++) if (!s->members[i].used) {
+                        MemberRec *r = &s->members[i];
+                        r->used = true; r->session = m->session; r->user_id = hd.user_id; r->match_id = t->match_id;
+                        hd.name[LB_USER_MAX] = 0;
+                        snprintf(r->name, sizeof(r->name), "%s", hd.name);
+                        break;
+                    }
+                }
+            }
         } else slog("hand-off message %d for match %u could not be forwarded (%s)", m->type, match_id, t ? strerror(errno) : "no such worker");
         break;
     }
@@ -324,7 +369,8 @@ int supervisor_run(const ServerConfig *cfg) {
     s.cfg = cfg;
     s.next_match = 1;                                         /* match ids start at 1; 0 means "none" */
     s.slots = calloc((size_t)cfg->max_workers, sizeof(WorkerSlot));
-    if (!s.slots) return 1;
+    s.members = calloc((size_t)cfg->max_clients, sizeof(MemberRec));
+    if (!s.slots || !s.members) return 1;
     for (int i = 0; i < cfg->max_workers; i++) s.slots[i].ctl = -1;
     cq_ignore_sigpipe();
     if (cq_selfpipe_create(s.sp) < 0) { slog("pipe: %s", strerror(errno)); return 1; }
@@ -393,7 +439,7 @@ int supervisor_run(const ServerConfig *cfg) {
     for (int i = 0; i < cfg->max_workers; i++) if (s.slots[i].state != W_FREE) { kill(s.slots[i].pid, SIGKILL); waitpid(s.slots[i].pid, NULL, 0); slot_release(&s, &s.slots[i]); }
     if (s.listen_fd >= 0) close(s.listen_fd);
     close(s.spare_fd); close(s.sp[0]); close(s.sp[1]);
-    free(s.pfds); free(s.who); free(s.slots);
+    free(s.pfds); free(s.who); free(s.slots); free(s.members);
     slog("stopped cleanly");
     return 0;
 }

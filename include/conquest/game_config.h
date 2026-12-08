@@ -39,6 +39,7 @@
 #define GE_RES_MAX         999999999u               /* tài nguyên bão hòa ở đây, không tràn số */
 #define GE_MAX_RIGHTS_PER_TEAM 18                   /* 6 mỏ × 3 loại = không giới hạn thực tế; hạ xuống để thử luật khác */
 #define GE_MOVE_COOLDOWN_MS 25LL                    /* chống chạy nhanh bằng cách gửi hàng loạt MOVE */
+#define GE_INTERACT_RADIUS 4                        /* vùng tương tác quanh mỏ/lâu đài: khoảng cách Chebyshev (ô lưới) tối đa; MỘT nơi cấu hình cho server và client */
 #define GE_TIME_SYNC_MS    5000LL                   /* chu kỳ gửi MATCH_TIME_SYNC */
 #define GE_QBANK_PATH      "assets/questions/questions.vi.txt"
 

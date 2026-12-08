@@ -18,7 +18,8 @@ int main(int argc,char **argv){
         return EXIT_FAILURE;
     }
     signal(SIGINT,on_signal);signal(SIGTERM,on_signal);
-    backend_detect(); /* before ncurses: needs raw stdin for the terminal replies */
+    if(backend_detect()!=0){fprintf(stderr,"Sixel was forced (--renderer=sixel) but cannot be used: %s.\n",g_backend.detail);graphics_assets_free(&assets);return 2;}
+    /* before ncurses: needs raw stdin for the terminal replies */
     initscr();
     cbreak(); noecho(); keypad(stdscr, TRUE); set_escdelay(60); nodelay(stdscr, TRUE); curs_set(0);
     graphics_init_colors();

@@ -2,7 +2,7 @@
 
 ## Phase 2: giao thức v1 đã cài đặt
 
-Mã nguồn: `include/conquest/protocol.h`, `src/common/protocol.c`; mọi hằng số ở `include/conquest/net_config.h`. Đây là lớp truyền tải; chưa có message đăng nhập/lobby/game (các message ở bảng "dự kiến" bên dưới vẫn là thiết kế, chưa cài).
+Mã nguồn: `include/conquest/protocol.h`, `src/common/protocol.c`; mọi hằng số ở `include/conquest/net_config.h`. Đây là lớp truyền tải; message phiên khách/lobby/game xem các mục Phase 3+ bên dưới (các message ở bảng "dự kiến" bên dưới vẫn là thiết kế, chưa cài).
 
 **Header cố định 12 byte, big-endian, không gửi struct C:**
 
@@ -56,7 +56,7 @@ Mã nguồn: `include/conquest/protocol.h`, `src/common/protocol.c`; mọi hằn
 | --- | --- | --- |
 | C→S | `HELLO` | Phiên bản client và capabilities |
 | S→C | `HELLO_ACK` | Phiên bản được chọn, session và trạng thái kết nối |
-| C→S | `AUTH_REQUEST` | Thông tin đăng nhập theo cơ chế sẽ xác nhận |
+| C→S | `GUEST_JOIN` | Nickname mong muốn (thay cho AUTH_REQUEST; không mật khẩu) |
 | C→S | `LOBBY_ACTION` | Tạo/chọn/join đội hoặc trận (các luật còn mở) |
 | C→S | `GAME_ACTION` | Move, answer, inspect, build, destroy, attack |
 | C→S | `CHAT_SEND` | Nội dung chat |
@@ -83,16 +83,16 @@ Cơ chế tài khoản, session/reconnect, lệnh lobby, visibility theo đội,
 
 ---
 
-# Phase 3: thông điệp xác thực / lobby / phòng / trận (đã cài đặt)
+# Phase 3: thông điệp Guest Session / lobby / phòng / trận (đã cài đặt)
 
 Cùng header 12 byte, cùng framing, `InBuf`, `OutQ` và `writev` như Phase 2; **không có giao thức thứ hai**. Payload nhị phân big-endian; `str` = u8 độ dài + byte (không NUL). Bố cục chính xác: chú thích đầu `include/conquest/lobby_proto.h`; kiểm tra kích thước tối thiểu theo type: `cq_payload_valid` trong `src/common/protocol.c`.
 
 | Type | Tên | Hướng | Payload | Phản hồi |
 | --- | --- | --- | --- | --- |
-| 8 | `REGISTER` | C→S | str user, str pass | `OK` hoặc `ERROR` |
-| 9 | `LOGIN` | C→S | str user, str pass | `AUTH_OK` hoặc `ERROR` |
-| 10 | `LOGOUT` | C→S | rỗng | `OK` |
-| 11 | `AUTH_OK` | S→C | u32 user_id, str username | — |
+| 8 | *(dành riêng, từng là REGISTER)* | — | không dùng; server coi là type không hợp lệ | — |
+| 9 | `GUEST_JOIN` | C→S | str nickname (thô, server chuẩn hóa) | `GUEST_JOINED` hoặc `ERROR` |
+| 10 | `GUEST_LEAVE` | C→S | rỗng | `OK` (giải phóng nickname) |
+| 11 | `GUEST_JOINED` | S→C | u32 player_id, str nickname đã chuẩn hóa | — |
 | 12 | `OK` | S→C | u8 type của yêu cầu thành công | — |
 | 13 | `LIST_ROOMS` | C→S | rỗng | `ROOM_LIST` |
 | 14 | `ROOM_LIST` | S→C | u16 n, n×{u32 id, u8 state, u8 players, u8 cap, str name, str host} | server **đẩy** khi đổi (id 0) |
@@ -108,13 +108,15 @@ Cùng header 12 byte, cùng framing, `InBuf`, `OutQ` và `writev` như Phase 2; 
 | 25 | `MATCH_BOOTSTRAP` | S→C | u32 match_id, u8 n, n×{u32 user_id, u8 team, u8 x, u8 y, str name} | snapshot giả (không có engine) |
 | 26 | `SERVER_EVENT` | S→C | u8 code (1 HOST_CHANGED, 2 START_FAILED, 3 KICKED, 4 INFO), str text | thông báo |
 
-**Mã lỗi mới (11–30):** 11 `NOT_AUTHENTICATED`, 12 `ALREADY_AUTHENTICATED`, 13 `AUTH_FAILED`, 14 `USERNAME_TAKEN`, 15 `INVALID_INPUT`, 16 `RATE_LIMITED`, 17 `ALREADY_LOGGED_IN`, 18 `ROOM_NOT_FOUND`, 19 `ROOM_FULL`, 20 `ROOM_IN_GAME`, 21 `ALREADY_IN_ROOM`, 22 `NOT_IN_ROOM`, 23 `NOT_HOST`, 24 `TEAM_FULL`, 25 `INVALID_TEAM`, 26 `START_CONDITION`, 27 `NEED_TEAM`, 28 `ROOM_LIMIT`, 29 `MATCH_FAILED`, 30 `INTERNAL`.
+**Mã lỗi mới (11–30):** 11 `NO_SESSION`, 12 `ALREADY_JOINED`, 13 *(dành riêng, từng là AUTH_FAILED)*, 14 `NAME_ALREADY_IN_USE`, 15 `INVALID_INPUT`, 16 `RATE_LIMITED`, 17 *(dành riêng, từng là ALREADY_LOGGED_IN)*, 18 `ROOM_NOT_FOUND`, 19 `ROOM_FULL`, 20 `ROOM_IN_GAME`, 21 `ALREADY_IN_ROOM`, 22 `NOT_IN_ROOM`, 23 `NOT_HOST`, 24 `TEAM_FULL`, 25 `INVALID_TEAM`, 26 `START_CONDITION`, 27 `NEED_TEAM`, 28 `ROOM_LIMIT`, 29 `MATCH_FAILED`, 30 `INTERNAL`.
 
 **Hai loại lỗi:** *lỗi lệnh* (mã 11–30 và `BAD_STATE` trong trận) mang `request_id` của yêu cầu và **không đóng kết nối**; *lỗi giao thức* (`BAD_FRAME`, `BAD_PAYLOAD`, type chỉ của server…) vẫn gửi `ERROR` rồi đóng như Phase 2.
 
-**Luồng điển hình:** `HELLO`→`WELCOME`→`REGISTER`→`OK`→`LOGIN`→`AUTH_OK`(+`ROOM_LIST` đẩy)→`CREATE_ROOM`→`ROOM_STATE`→`JOIN_TEAM`→`READY`→`START_MATCH`→`OK`→(chuyển giao fd)→`MATCH_STARTED`→`MATCH_BOOTSTRAP`→`PING`/`PONG`. Sau `MATCH_STARTED` cùng một kết nối TCP, `session` giữ nguyên, nhưng `WELCOME.worker_pid` ban đầu là của Lobby (danh tính trận lấy từ `MATCH_STARTED`).
+**Luồng điển hình:** `HELLO`→`WELCOME`→`GUEST_JOIN`→`GUEST_JOINED`(+`ROOM_LIST` đẩy)→`CREATE_ROOM`→`ROOM_STATE`→`JOIN_TEAM`→`READY`→`START_MATCH`→`OK`→(chuyển giao fd)→`MATCH_STARTED`→`MATCH_BOOTSTRAP`→`PING`/`PONG`. Sau `MATCH_STARTED` cùng một kết nối TCP, `session` giữ nguyên, nhưng `WELCOME.worker_pid` ban đầu là của Lobby (danh tính trận lấy từ `MATCH_STARTED`).
 
-**Hạn chế:** mật khẩu đi dạng rõ (chưa TLS). Xem `LOBBY_DESIGN.md` §2.
+**Phiên bản giao thức:** `CQ_VERSION = 2` (v1 là bản mật khẩu). Header mang version; khác version → `ERROR UNSUPPORTED_VERSION` rồi đóng kết nối.
+
+**Hạn chế:** không xác thực, không TLS; nickname không được xác minh. Xem `LOBBY_DESIGN.md` §2.
 
 ---
 

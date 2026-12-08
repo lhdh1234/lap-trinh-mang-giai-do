@@ -243,7 +243,7 @@ static void start_match(Worker *w, uint32_t expected) {
     }
     m->game_ok = true;
     m->next_sync_ms = now + GE_TIME_SYNC_MS;
-    uint8_t bb[1024], sb[1024];
+    uint8_t bb[2048], sb[2048];
     size_t blen = lb_pack_bootstrap(bb, sizeof(bb), &boot);
     size_t slen = pack_snapshot(&m->game, m->pub, now, sb, sizeof(sb));
     for (int i = 0; i < w->nconns; i++) {
@@ -441,7 +441,7 @@ static void do_resync(Worker *w, Conn *c, uint32_t req) {
     int64_t now = cq_now_ms();
     if (mem->last_resync_ms && now - mem->last_resync_ms < GE_RESYNC_MIN_MS) { conn_reply_error(w, c, req, CQ_E_RATE_LIMITED, "resync too frequent"); return; }
     mem->last_resync_ms = now;
-    uint8_t sb[1024];
+    uint8_t sb[2048];
     send_one(c, CQ_GAME_SNAPSHOT, req, sb, pack_snapshot(&m->game, m->pub, now, sb, sizeof(sb)));
     send_inventory(w, c, mem->team - 1);
 }

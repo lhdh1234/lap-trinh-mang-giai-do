@@ -28,15 +28,15 @@
 
 **14. Tại sao server phải authoritative?** Client không đáng tin: nếu client tự trừ tiền/di chuyển/chấm câu đố thì có thể gian lận. Client chỉ gửi ý định; server kiểm tra vị trí, quyền, kho, DEF/ATK. Đáp án đúng không bao giờ nằm trong payload (có test độ dài chính xác).
 
-**15. Giới hạn hiện tại?** Không TLS (mật khẩu rõ), không reconnect, chat chỉ trong đội và không lưu, các luật mở dùng chính sách demo, đo hiệu năng chỉ loopback ≤ 99 client, chưa chạy thật 4 giờ, Sixel chưa kiểm tra trên Windows Terminal thật.
+**15. Giới hạn hiện tại?** Không TLS và **không xác thực danh tính** (nickname chỉ là tên hiển thị, ai cũng dùng được tên còn trống), không reconnect, chat chỉ trong đội và không lưu, các luật mở dùng chính sách demo, đo hiệu năng chỉ loopback ≤ 99 client, chưa chạy thật 4 giờ, Sixel chưa kiểm tra trên Windows Terminal thật.
 
 **16. Client chậm xử lý ra sao?** `OutQ` giới hạn + `--stall-ms`: kết nối đó bị đóng, trận và người khác không ảnh hưởng (`test_slow_client_does_not_block_match`: p95 ≤ 1 ms cho client khác).
 
 **17. Frame lỗi/độc hại?** Magic/version/type/length sai bị từ chối ngay ở header, không cấp phát theo length khai báo; payload sai dạng → lỗi lệnh; fuzz 5000 frame không crash (`test-security`).
 
-**18. SQL injection?** Mọi truy vấn dùng `sqlite3_prepare`/bind; `sqlite3_exec` chỉ chạy schema cố định. Test với `' OR '1'='1`, `; DROP TABLE`.
+**18. SQL injection?** Không còn cơ sở dữ liệu SQL (đã gỡ SQLite); nickname chỉ nằm trong bộ nhớ và bị chặn dấu nháy/chấm phẩy/ký tự điều khiển/ANSI/bidi. Test `test-names`, `test-security` với `' OR '1'='1`, `; DROP TABLE`.
 
-**19. Mật khẩu lưu thế nào?** Argon2id qua libsodium (`accounts.c`); `--pwhash-fast` chỉ dùng cho test.
+**19. Nickname/phiên được quản lý thế nào?** Guest Session: server cấp Player ID, nickname duy nhất không phân biệt hoa/thường giữ ở Lobby Worker; Supervisor lưu `MemberRec` để Lobby mới biết các tên đang ở trong trận (`IPC_MEMBER_SYNC`); tên được giải phóng khi ngắt kết nối, hết trận hoặc Match Worker chết.
 
 **20. Ngắt kết nối giữa trận?** Người chơi chuyển offline (`PLAYER_MOVED connected=0`), phiên quiz bị hủy, kho/tài nguyên thuộc đội nên còn nguyên, trận tiếp tục. Chưa có reconnect.
 

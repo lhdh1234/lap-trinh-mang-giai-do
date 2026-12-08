@@ -169,7 +169,7 @@ GameErr game_interact(Game *g, uint32_t user, int res, int64_t now_ms, GameQuiz 
     GamePlayer *pl = game_player(g, user);
     if (!pl) return GE_E_NOT_PLAYER;
     if (g->state != GS_RUNNING) return GE_E_FINISHED;
-    int site = gm_site_at(pl->x, pl->y);
+    int site = gm_site_near(pl->x, pl->y, NULL);                            /* vùng tương tác (GE_INTERACT_RADIUS), địa điểm gần nhất */
     if (site >= 0 && gm_sites[site].kind == GM_CASTLE) return castle_interact(g, pl, gm_sites[site].index, out);
     if (res < 0 || res >= GE_MINE_RES) return GE_E_BAD_RES;
     if (site < 0 || gm_sites[site].kind != GM_MINE) return GE_E_NO_MINE;
@@ -242,7 +242,7 @@ int game_castles_owned(const Game *g, int team) {
 
 /* Lâu đài đang đứng, hoặc -1. */
 static int castle_here(const GamePlayer *pl) {
-    int site = gm_site_at(pl->x, pl->y);
+    int site = gm_site_near(pl->x, pl->y, NULL);
     return site >= 0 && gm_sites[site].kind == GM_CASTLE ? gm_sites[site].index : -1;
 }
 

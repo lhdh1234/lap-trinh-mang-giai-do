@@ -4,12 +4,12 @@
 
 **Môi trường:** Linux hoặc WSL Ubuntu, GCC (C11), `make`; terminal UTF-8 256 màu (≥ 100×30). Windows: chạy trong WSL.
 
-**Cài dependency** (thực tế dùng): `build-essential`, `libncurses-dev` (ncursesw), `libpng-dev` (nạp sprite), `libsqlite3-dev` (tài khoản), `libsodium-dev` (Argon2id), tùy chọn `tmux` (smoke test UI), `strace`/`psmisc` (demo).
+**Cài dependency** (thực tế dùng): `build-essential`, `libncurses-dev` (ncursesw), `libpng-dev` (nạp sprite), tùy chọn `tmux` (smoke test UI), `strace`/`psmisc` (demo). Từ bản Guest Session **không còn** cần SQLite/libsodium.
 ```sh
 sudo apt update
-sudo apt install build-essential libncurses-dev libpng-dev libsqlite3-dev libsodium-dev tmux
+sudo apt install build-essential libncurses-dev libpng-dev tmux
 ```
-Không có root: `tools/fetch_deps.sh` tải header SQLite/libsodium vào `./.deps` (thư viện `.so` vẫn phải có trên máy).
+Không còn bước tải dependency ngoài: `tools/fetch_deps.sh` đã bị gỡ cùng SQLite/libsodium.
 
 **Build:** `make clean && make all` → `build/cq_server`, `build/cq_term` (client thật), `build/ui_demo` (UI mock ngoại tuyến), `build/cq_client`, `build/cq_stress`.
 
@@ -29,10 +29,10 @@ build/cq_term --host 127.0.0.1 --port 5555 [--renderer=auto|sixel|halfblock] [--
 **Test:** `make test-all` (network, lobby, game, combat, multiplayer, security, hires; vài phút); sanitizer: `make test-asan test-combat-asan test-multiplayer-asan test-security-asan`, TSan: `make test-tsan test-combat-tsan test-multiplayer-tsan`; tải gameplay: `make stress-game`; UI smoke (cần tmux): `tools/ui_combat_smoke.sh`, `tools/ui_multiplayer_smoke.sh`.
 
 **Troubleshooting**
-- `fatal error: sodium.h`/`sqlite3.h`: cài `libsodium-dev libsqlite3-dev` hoặc chạy `tools/fetch_deps.sh`.
+- Không còn lỗi `sodium.h`/`sqlite3.h`: server không dùng hai thư viện này nữa.
 - Client báo không kết nối: kiểm tra server đang chạy, đúng `--port`, và `--bind 0.0.0.0` nếu khác máy; `ss -tlnp | grep 5555`.
 - `bind: Address already in use`: đổi `--port` hoặc dừng server cũ.
-- "too many attempts": giới hạn đăng ký 20 lần/phút/IP — chờ hoặc khởi động server với `--register-limit N`.
+- "too many attempts": giới hạn tạo phiên guest 40 lần/phút/IP — chờ hoặc khởi động server với `--join-limit N`.
 - Hình Battlefield lỗi/chậm: thử `--renderer=halfblock`; terminal nhỏ hơn 100×30 sẽ thu gọn bố cục.
 - Reset tài khoản: xóa `data/conquest.db`.
 - Chưa có TLS: chỉ dùng tài khoản thử trên localhost/LAN tin cậy.
@@ -124,11 +124,11 @@ make test-multiplayer-asan         # cùng bộ test dưới ASan + UBSan
 make stress-game                   # đo gameplay 9/45/99 client (STRESS_CLIENTS="9 45", STRESS_SECONDS=12)
 tools/ui_multiplayer_smoke.sh      # 3 client terminal thật (tmux, Half Block)
 ```
-Demo 3 đội × 9 người: chạy server `build/cq_server --port 5555 --tick-ms 30000 --match-ms 1800000`; mở 9 terminal `build/cq_term --host <ip> --port 5555`; mỗi người đăng ký/đăng nhập; người 1 tạo phòng, 8 người còn lại vào; mỗi đội 3 người chọn đội (T), tất cả Ready (R), chủ phòng Enter để bắt đầu. Trong trận, **Enter** mở chat đội (chỉ đồng đội thấy). Chi tiết: [`docs/MULTIPLAYER_DESIGN.md`](docs/MULTIPLAYER_DESIGN.md).
+Demo 3 đội × 9 người: chạy server `build/cq_server --port 5555 --tick-ms 30000 --match-ms 1800000`; mở 9 terminal `build/cq_term --host <ip> --port 5555`; mỗi người gõ nickname ở Main Menu rồi **PLAY GAME**; người 1 tạo phòng, 8 người còn lại vào; mỗi đội 3 người chọn đội (T), tất cả Ready (R), chủ phòng Enter để bắt đầu. Trong trận, **Enter** mở chat đội (chỉ đồng đội thấy). Chi tiết: [`docs/MULTIPLAYER_DESIGN.md`](docs/MULTIPLAYER_DESIGN.md).
 
 ## Network core (Phase 2)
 
-Linux/WSL only (POSIX sockets, `poll`, `fork`, `pthread`). The Phase 2 echo server needs nothing beyond `build-essential`; since Phase 3 the server also links SQLite and libsodium (below). `build/cq_server --mode echo` is the exact Phase 2 behaviour.
+Linux/WSL only (POSIX sockets, `poll`, `fork`, `pthread`). The Phase 2 echo server needs nothing beyond `build-essential`; the server no longer links SQLite or libsodium (guest sessions replaced accounts). `build/cq_server --mode echo` is the exact Phase 2 behaviour.
 
 ```sh
 make server client stress          # build/cq_server, build/cq_client, build/cq_stress
@@ -144,15 +144,15 @@ Server options: `--bind --port --max-clients --max-workers --per-worker --handsh
 
 ## Authentication & Lobby (Phase 3)
 
-**Security limit, read first:** there is **no TLS yet**. Passwords cross the network in clear text (they are stored as Argon2id hashes). Use throw-away test accounts on localhost or a trusted LAN only.
+**Security limit, read first:** there is **no TLS and no authentication**. A nickname is only a display name chosen by the player; identity is not verified and anyone may use any free name. Use localhost or a trusted LAN only.
 
 ### Dependencies
 
 ```sh
-sudo apt install build-essential libncurses-dev libpng-dev libsqlite3-dev libsodium-dev tmux
+sudo apt install build-essential libncurses-dev libpng-dev tmux
 ```
 
-No root? `tools/fetch_deps.sh` downloads the SQLite/libsodium headers into `./.deps` (the Makefile picks them up automatically; the runtime `.so` files must still be installed).
+No third-party downloads are needed any more (SQLite/libsodium and `tools/fetch_deps.sh` were removed together with the password system).
 
 ### Build
 
@@ -174,7 +174,7 @@ build/cq_term --port 5555
 build/cq_term --port 5555
 ```
 
-1. **Register** (Main Menu → Register): username 3-20 letters/digits/`_`, password 6-64 characters. You are logged in automatically. On the second terminal register another name.
+1. **Enter a nickname** (Main Menu → type the Player Name, 3-20 characters, Vietnamese accents allowed → **PLAY GAME**). The server creates a guest session and opens the Lobby. On the second terminal use another name; a name already in use is refused (`NAME_ALREADY_IN_USE`).
 2. Terminal 2: **C** to create a room (e.g. "Iron Keep"). Terminal 3 sees it appear in the Lobby without refreshing; select it and press **Enter**.
 3. Both: **T**, then **1/2/3** to pick a team (max 3 per team; Red/Blue/Purple). The 2 players must end up in different teams (a match needs 2+ teams).
 4. Both: **R** to become Ready (the host too). Changing team clears Ready.

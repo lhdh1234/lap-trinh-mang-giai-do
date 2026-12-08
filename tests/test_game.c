@@ -5,6 +5,7 @@
 #include "conquest/game_proto.h"
 #include "conquest/protocol.h"
 #include "conquest/ui.h"
+#include <stdlib.h>
 #include <string.h>
 
 static QBank bank;
@@ -54,6 +55,52 @@ static void test_map(void) {
     CHECK(gm_step_ok(10, 10, 11, 10) && gm_step_ok(10, 10, 10, 9));
     CHECK(!gm_step_ok(10, 10, 11, 11) && !gm_step_ok(10, 10, 12, 10) && !gm_step_ok(10, 10, 10, 10));      /* chéo, nhảy, đứng yên */
     CHECK(!gm_step_ok(GM_X_MIN, 10, GM_X_MIN - 1, 10) && !gm_step_ok(10, GM_Y_MAX, 10, GM_Y_MAX + 1) && !gm_step_ok(-1, 5, 0, 5));
+}
+
+/* ---------------- vùng tương tác (GE_INTERACT_RADIUS): server và client dùng chung gm_site_near ---------------- */
+static void test_interaction_zone(void) {
+    const int R = GE_INTERACT_RADIUS;
+    for (int i = 0; i < GM_SITES; i++)
+        for (int j = i + 1; j < GM_SITES; j++) {                                                /* vùng có thể giao nhau: ô giao thuộc địa điểm GẦN HƠN */
+            int dx = abs(gm_sites[i].x - gm_sites[j].x), dy = abs(gm_sites[i].y - gm_sites[j].y);
+            CHECK((dx > dy ? dx : dy) > R);                                                   /* địa điểm này không nằm trong vùng của địa điểm kia */
+        }
+    for (int i = 0; i < GM_SITES; i++) {
+        int d = -1;
+        CHECK(gm_site_near(gm_sites[i].x, gm_sites[i].y, &d) == i && d == 0);                   /* đứng đúng ô vẫn tương tác */
+        for (int dy = -R; dy <= R; dy++)
+            for (int dx = -R; dx <= R; dx++) {
+                int x = gm_sites[i].x + dx, y = gm_sites[i].y + dy;
+                if (!gm_in_bounds(x, y)) continue;
+                int got = gm_site_near(x, y, &d);                                                /* mọi ô trong vùng có địa điểm, là địa điểm gần nhất */
+                int di = abs(gm_sites[i].x - x) > abs(gm_sites[i].y - y) ? abs(gm_sites[i].x - x) : abs(gm_sites[i].y - y);
+                CHECK(got >= 0 && d <= di && (d < di || got <= i));
+            }
+        int fx = gm_sites[i].x + R + 1, fy = gm_sites[i].y;                                      /* ngay ngoài vùng */
+        if (gm_in_bounds(fx, fy)) CHECK(gm_site_near(fx, fy, &d) == -1 && d == R + 1 && gm_site_nearest(fx, fy, NULL) == i);
+    }
+    CHECK(gm_site_near(32, 16, NULL) == -1);                                                     /* ngã tư giữa bản đồ: không có địa điểm */
+    /* Server xác thực bằng cùng quy tắc: M1 từ ô cách R, và từ xa bị từ chối. */
+    Game g;
+    new_game(&g, 0, 4);
+    GameQuiz q;
+    walk_to(&g, 11, gm_sites[0].x + R, gm_sites[0].y, 0);
+    CHECK(game_interact(&g, 11, RES_WOOD, 0, &q) == GE_OK && q.mine == 0);
+    walk_to(&g, 11, gm_sites[0].x + R + 1, gm_sites[0].y, 0);
+    CHECK(game_interact(&g, 11, RES_WOOD, 0, &q) == GE_E_NO_MINE);                               /* ngoài vùng: không tương tác từ xa */
+    walk_to(&g, 11, gm_sites[6].x, gm_sites[6].y + R, 0);                                        /* lâu đài C1 từ ô cách R */
+    CHECK(game_interact(&g, 11, 0, 0, &q) == GE_OK && q.mine == GM_MINES + 0);
+    /* Cả 9 địa điểm đều tới được từ ô xuất phát và mở được câu hỏi (mỏ: cả 3 tài nguyên). */
+    for (int i = 0; i < GM_SITES; i++) {
+        Game h;
+        new_game(&h, 0, 4);
+        walk_to(&h, 11, gm_sites[i].x, gm_sites[i].y, 0);
+        if (gm_sites[i].kind == GM_MINE) {
+            for (int r = 0; r < GE_MINE_RES; r++) CHECK(game_interact(&h, 11, r, 0, &q) == GE_OK && q.mine == gm_sites[i].index && q.res == r);
+        } else {
+            CHECK(game_interact(&h, 11, 0, 0, &q) == GE_OK && q.mine == GM_MINES + gm_sites[i].index);
+        }
+    }
 }
 
 static void test_question_bank(void) {
@@ -448,6 +495,7 @@ static void test_protocol_codecs(void) {
 int main(int argc, char **argv) {
     if (argc > 1) g_filter = argv[1];
     RUN(test_map);
+    RUN(test_interaction_zone);
     RUN(test_question_bank);
     RUN(test_init_and_question_assignment);
     RUN(test_movement);

@@ -9,7 +9,7 @@ Conquest là trò chơi chiến thuật nhiều người qua TCP chạy trên Li
 Yêu cầu đề (xem `REQUIREMENTS.md`): 6 mỏ + 3 lâu đài; trận 4 giờ, tick 30 s (+30 gỗ, +15 đá, +5 sắt; +5 vàng/lâu đài); 100 câu đố vui; 7 vật phẩm (4 phòng thủ DEF 200/1000/3000/8000, 3 vũ khí ATK 1000/3000/8000, giá theo bảng); tấn công phá được khi ATK ≥ DEF, vũ khí dùng một lần; Terminal UI; Chat; xếp hạng. Mục tiêu học thuật: áp dụng TCP, fork, pthread, poll, non-blocking I/O, writev, SCM_RIGHTS, signal. Bảng truy vết: `TRACEABILITY.md`.
 
 ## 3. Phân tích nghiệp vụ
-Luồng chơi: đăng nhập → phòng → chọn đội → Ready/Start → di chuyển → quiz mỏ lấy quyền khai thác → tích tài nguyên mỗi tick → chiếm lâu đài (quiz khó, nhận vàng) → Shop/kho → xây phòng thủ → vũ khí phá phòng thủ → chiếm lại → hết giờ xếp hạng. **Các luật đề không nói rõ** được ghi là *chính sách demo* (12 điểm mở trong `REQUIREMENTS.md`): ví dụ quyền khai thác vĩnh viễn theo đội, kho chung theo đội, tấn công thất bại vẫn tiêu thụ vũ khí, chỉ chiếm khi hết phòng thủ, xếp hạng vàng→sắt→đá→gỗ. Chúng được đặt trong `game_config.h`/một hàm để đổi nhanh khi có xác nhận.
+Luồng chơi: nhập nickname (Guest Session) → phòng → chọn đội → Ready/Start → di chuyển → quiz mỏ lấy quyền khai thác → tích tài nguyên mỗi tick → chiếm lâu đài (quiz khó, nhận vàng) → Shop/kho → xây phòng thủ → vũ khí phá phòng thủ → chiếm lại → hết giờ xếp hạng. **Các luật đề không nói rõ** được ghi là *chính sách demo* (12 điểm mở trong `REQUIREMENTS.md`): ví dụ quyền khai thác vĩnh viễn theo đội, kho chung theo đội, tấn công thất bại vẫn tiêu thụ vũ khí, chỉ chiếm khi hết phòng thủ, xếp hạng vàng→sắt→đá→gỗ. Chúng được đặt trong `game_config.h`/một hàm để đổi nhanh khi có xác nhận.
 
 ## 4. Thiết kế kiến trúc
 Supervisor đơn luồng (accept, fork, relay IPC) → Lobby Worker (xác thực, phòng) → mỗi trận một Match Worker (vòng `poll` + Game Engine thuần). Mỗi worker có một luồng log nền. Sơ đồ và ánh xạ file/hàm: `TECHNICAL_OVERVIEW.md`. Ranh giới: `network` (`netbuf`, `netutil`, `worker`), `game logic` (`game.c`, `items.c`), `UI` (`src/ui`, `ui_client.c`) tách biệt; thông số luật tập trung ở `game_config.h`, `lobby_config.h`, `items.c`.
@@ -27,7 +27,7 @@ Bảng 12 kỹ thuật (TCP, framing, non-blocking, poll, writev, fork, SCM_RIGH
 ncursesw cho HUD/popup/nhập liệu; Battlefield vẽ bằng Sixel hoặc Half Block, chọn tự động hoặc `--renderer`. Màn hình: Main Menu, Login/Register, Lobby, Room/Teams, Instructions, Battlefield, Quiz, Shop, Kho, Chat, Kết quả. `make ui-demo` là bản mock ngoại tuyến. `UI_DESIGN.md`, `GRAPHICS_DESIGN.md`, `USER_GUIDE.md`.
 
 ## 9. Các chức năng đã triển khai
-Toàn bộ vòng lặp: tài khoản (Argon2id), phòng/đội, hand-off sang trận, di chuyển, quiz mỏ, tài nguyên theo tick, lâu đài + vàng, Shop 7 vật phẩm, kho đội, xây/phá bỏ phòng thủ, tấn công, chiếm lại, chat đội, bảng xếp hạng, kết quả cuối, xử lý ngắt kết nối. Chưa có: reconnect, TLS, chat ngoài đội.
+Toàn bộ vòng lặp: phiên khách (nickname duy nhất), phòng/đội, hand-off sang trận, di chuyển, quiz mỏ, tài nguyên theo tick, lâu đài + vàng, Shop 7 vật phẩm, kho đội, xây/phá bỏ phòng thủ, tấn công, chiếm lại, chat đội, bảng xếp hạng, kết quả cuối, xử lý ngắt kết nối. Chưa có: reconnect, TLS, chat ngoài đội.
 
 ## 10. Kiểm thử và đánh giá
 Môi trường: WSL Ubuntu, GCC `-Wall -Wextra -Wpedantic -Werror`, loopback. Kết quả (0 lỗi): `test-network` 163; `test-lobby` rooms 130 + accounts 35 + integration 204; `test-game` 131 (+ engine unit); `test-combat` 120; `test-multiplayer` 248 (9 người, đồng thời, client chậm, quanh hạn trận); `test-security` 62; `test-hires` 49; ASan+UBSan và TSan cho các suite chính. Stress gameplay (không phải Echo), 12 s/mức, ~10 lệnh/client/s:
@@ -41,7 +41,7 @@ Môi trường: WSL Ubuntu, GCC `-Wall -Wextra -Wpedantic -Werror`, loopback. K�
 Không lỗi, mất lệnh, rớt kết nối, zombie hay rò fd. UI: smoke test tmux Half Block (2 và 3 client). **Hạn chế đánh giá:** đo trên loopback; chưa chạy một trận 4 giờ thật; Sixel chưa kiểm tra trên Windows Terminal thật.
 
 ## 11. Bảo mật và xử lý lỗi
-Mật khẩu băm Argon2id; truy vấn SQLite dùng prepared statement; giới hạn đăng nhập sai/đăng ký theo IP; danh tính do kết nối quyết định (không tin trường client); mọi payload được kiểm độ dài/miền trước khi dùng; tên/chat bị từ chối nếu có ký tự điều khiển/ANSI/bidi; hàng đợi gửi giới hạn; timeout handshake/idle/stall. Kiểm bằng fuzz ~5000 frame ngẫu nhiên, header giả, injection, phân quyền (`test-security`). Điểm yếu: không TLS.
+Không còn mật khẩu/CSDL (Guest Session); nickname được chuẩn hóa và kiểm tra tại server, trùng bị từ chối; giới hạn tạo phiên theo IP; danh tính do kết nối quyết định (không tin trường client); mọi payload được kiểm độ dài/miền trước khi dùng; tên/chat bị từ chối nếu có ký tự điều khiển/ANSI/bidi; hàng đợi gửi giới hạn; timeout handshake/idle/stall. Kiểm bằng fuzz ~5000 frame ngẫu nhiên, header giả, injection, phân quyền (`test-security`). Điểm yếu: không TLS và không xác thực danh tính (nickname chỉ là tên hiển thị).
 
 ## 12. Hạn chế và hướng phát triển
 Không TLS; không reconnect; luật mở #1–#12 dùng chính sách demo; số đo chỉ trên loopback ≤ 99 client; Sixel chưa kiểm tra trên terminal thật; chat chỉ cùng đội và không lưu. Hướng phát triển: TLS, reconnect/phục hồi phiên, chat toàn trận, tinh chỉnh luật sau khi giảng viên xác nhận, đo trên mạng LAN thật.

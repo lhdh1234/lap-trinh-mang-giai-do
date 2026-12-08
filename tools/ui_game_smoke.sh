@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
 # Phase 4 smoke test with two REAL terminal clients (tmux, Half Block renderer) against a live server with a short match:
-# register, room, two teams, start, walk alice to M1, answer a question, watch both screens. Needs tmux.
+# guest nickname, room, two teams, start, walk alice to M1, answer a question, watch both screens. Needs tmux.
 # Run from the project root: tools/ui_game_smoke.sh   (Sixel is NOT exercised here: tmux has no Sixel support.)
 set -u
 cd "$(dirname "$0")/.."
-PORT=${PORT:-5598}; DB=build/ui-game-$$.db; rm -f "$DB"
-build/cq_server --port $PORT --pwhash-fast --db "$DB" --tick-ms 2000 --match-ms 120000 --move-cooldown-ms 0 >/dev/null 2>build/ui-game-server.log &
+PORT=${PORT:-5598}
+build/cq_server --port $PORT --tick-ms 2000 --match-ms 120000 --move-cooldown-ms 0 >/dev/null 2>build/ui-game-server.log &
 SRV=$!
-trap 'kill $SRV 2>/dev/null; tmux kill-session -t cqa 2>/dev/null; tmux kill-session -t cqb 2>/dev/null; rm -f "$DB"' EXIT
+trap 'kill $SRV 2>/dev/null; tmux kill-session -t cqa 2>/dev/null; tmux kill-session -t cqb 2>/dev/null; true' EXIT
 sleep 0.5
 for s in cqa cqb; do tmux new-session -d -s $s -x 110 -y 36 "build/cq_term --port $PORT --renderer=halfblock"; done
 k() { tmux send-keys -t "$1" "${@:2}"; }
 w() { sleep "${1:-0.6}"; }
 show() { echo "=============== $1 ($2) ==============="; tmux capture-pane -p -t "$1" | sed 's/[▀▄█▌▐░▒▓]/ /g; s/[[:space:]]*$//' | grep -vE '^[│ ]*$'; }
 w 1
-k cqa Down; k cqa Enter; w; k cqa -l alice01; k cqa Enter; k cqa -l secret-pw; k cqa Enter; w 1.2
-k cqb Down; k cqb Enter; w; k cqb -l bobby01; k cqb Enter; k cqb -l secret-pw; k cqb Enter; w 1.2
+k cqa -l alice01; k cqa Enter; w 1.2
+k cqb -l bobby01; k cqb Enter; w 1.2
 k cqa c; w; k cqa -l "Iron Keep"; k cqa Enter; w 1
 k cqb Enter; w 1
 k cqa t; w; k cqa 1; w; k cqa Escape; w; k cqb t; w; k cqb 2; w; k cqb Escape; w

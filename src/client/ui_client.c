@@ -25,8 +25,8 @@
 #define REQ_TIMEOUT_MS 10000     /* connect + reply budget for one user action */
 #define KEEPALIVE_MS   15000     /* server idle timeout is 60 s */
 
-typedef enum { S_MENU, S_LOGIN, S_REGISTER, S_LOBBY, S_CREATE, S_ROOM, S_TEAMS, S_HELP, S_BATTLE } Screen;
-typedef enum { A_NONE, A_LOGIN, A_REGISTER, A_CMD } Action;
+typedef enum { S_MENU, S_LOBBY, S_CREATE, S_ROOM, S_TEAMS, S_HELP, S_BATTLE } Screen;
+typedef enum { A_NONE, A_JOIN, A_CMD } Action;
 enum { N_INFO, N_OK, N_ERR };
 
 typedef struct {
@@ -36,9 +36,8 @@ typedef struct {
     uint16_t port;
     Screen scr;
     int menu_sel, lobby_sel, team_sel, field;
-    char user[LB_USER_MAX + 1], pass[LB_PASS_MAX + 1], room_name[LB_ROOM_NAME_MAX + 1];
+    char user[LB_USER_MAX + 1], room_name[LB_ROOM_NAME_MAX + 1];       /* user = nickname; được giữ lại khi quay về Main Menu */
     Action pending;                  /* an action is waiting for the connection and/or the server's reply */
-    bool register_then_login;
     uint32_t req;                    /* request id awaited (0 = not sent yet) */
     int64_t deadline;
     char busy[48];
@@ -49,6 +48,10 @@ typedef struct {
     UIGame ug;                       /* server data in drawable form, rebuilt every frame from the client model */
     uint32_t move_req, game_req;     /* requests awaiting a reply (one move or one quiz request at a time) */
     int64_t move_deadline, game_deadline;
+    int move_tx, move_ty;            /* ô đích của MOVE_REQUEST đang chờ */
+    int64_t move_sent_ms, move_ok_ms;/* lúc gửi / lúc được chấp nhận gần nhất (tôn trọng cooldown của server) */
+    int queued_dx, queued_dy;        /* hướng mới nhất nhấn trong lúc chờ phản hồi (giữ phím không mất bước, không dồn bước cũ) */
+    char dbg_move[24], dbg_act[40];  /* kết quả MOVE/INTERACT gần nhất cho --debug */
     int last_site;                   /* site the player stood on at the previous frame (-1 = none) */
     unsigned seen_log, seen_chat, seen_castle;
     uint32_t chat_req;               /* yêu cầu chat đang chờ phản hồi */
@@ -123,6 +126,8 @@ static void enter_battle(App *a) {
     a->bs.real = true;
     a->bs.game = &a->ug;
     a->move_req = a->game_req = 0;
+    a->queued_dx = a->queued_dy = 0;
+    snprintf(a->dbg_move, sizeof(a->dbg_move), "-"); snprintf(a->dbg_act, sizeof(a->dbg_act), "-");
     a->ug.sel = -1; a->ug.qty = 1;
     a->last_site = -1;
     a->seen_log = c->event_log_n;
@@ -143,12 +148,8 @@ static void on_reply(App *a) {
     bool ok = c->reply_type != CQ_ERROR;
     a->pending = A_NONE;
     a->req = 0;
-    if (act == A_REGISTER) {
-        if (!ok) { note(a, N_ERR, "%s", c->error_text); return; }
-        if (a->register_then_login) { start_action(a, A_LOGIN, "Account created. Logging in..."); return; }
-    } else if (act == A_LOGIN) {
-        if (!ok) { note(a, N_ERR, "%s", c->error_text); return; }
-        memset(a->pass, 0, sizeof(a->pass));
+    if (act == A_JOIN) {
+        if (!ok) { note(a, N_ERR, "%s", c->error_text); return; }       /* ở lại Main Menu để sửa tên */
         a->lobby_sel = 0;
         go(a, S_LOBBY);
         note(a, N_OK, "Welcome, %s. Pick a room or press C to create one.", c->username);
@@ -168,14 +169,12 @@ static void net_update(App *a) {
         char msg[200];
         snprintf(msg, sizeof(msg), "Disconnected: %.150s", why);
         drop_connection(a, false);
-        memset(a->pass, 0, sizeof(a->pass));
         go(a, S_MENU);
         note(a, N_ERR, "%s", msg);
         return;
     }
     if (a->pending != A_NONE && a->req == 0 && c->connected) {            /* connection is up: send the queued action */
-        if (a->pending == A_LOGIN) { a->req = cl_login(c, a->user, a->pass); snprintf(a->busy, sizeof(a->busy), "Logging in..."); }
-        else if (a->pending == A_REGISTER) { a->req = cl_register(c, a->user, a->pass); snprintf(a->busy, sizeof(a->busy), "Creating account..."); }
+        if (a->pending == A_JOIN) { a->req = cl_join_guest(c, a->user); snprintf(a->busy, sizeof(a->busy), "Joining the lobby..."); }
         if (!a->req) { a->pending = A_NONE; note(a, N_ERR, "Could not send the request."); }
     }
     if (a->pending != A_NONE && a->req && c->reply_req == a->req) on_reply(a);
@@ -208,9 +207,9 @@ static void frame(const App *a, int rows, int cols, const char *title, int *bx, 
     draw_box(0, 0, 3, cols, C_CYAN, NULL);
     draw_text(1, 2, "CONQUEST", C_GOLD);
     char info[160];
-    snprintf(info, sizeof(info), "%s", a->have_cl && a->cl.logged_in ? a->cl.username : "not logged in");
+    snprintf(info, sizeof(info), "%s", a->have_cl && a->cl.logged_in ? a->cl.username : "no nickname yet");
     mvprintw(1, cols / 3, "REAL CLIENT  server %s:%u", a->host, a->port);
-    mvprintw(1, cols - 4 - (int)strlen(info) - 6, "User: %s", info);
+    mvprintw(1, cols - 4 - (int)strlen(info) - 9, "Player: %s", info);
     int w = cols > 84 ? 76 : cols - 8, h = rows - 8;
     *bx = (cols - w) / 2; *bw = w; *by = 4; *bh = h;
     draw_box(*by, *bx, h, w, C_GOLD, title);
@@ -222,19 +221,25 @@ static void frame(const App *a, int rows, int cols, const char *title, int *bx, 
 
 static void footer(int rows, const char *keys) { draw_text(rows - 1, 2, keys, C_MUTED); }
 
-static void masked(char *out, size_t cap, const char *s) {
-    size_t n = strlen(s);
-    if (n >= cap) n = cap - 1;
-    memset(out, '*', n);
-    out[n] = 0;
-}
+static int utf8_chars(const char *s) { int n = 0; for (; *s; s++) if (((unsigned char)*s & 0xC0) != 0x80) n++; return n; }
 
-static void draw_field(int y, int x, int w, const char *label, const char *text, bool is_pass, bool active) {
+static void draw_field(int y, int x, int w, const char *label, const char *text, bool active) {
     char shown[96];
-    if (is_pass) masked(shown, sizeof(shown), text); else snprintf(shown, sizeof(shown), "%s", text);
+    snprintf(shown, sizeof(shown), "%s", text);
     draw_text(y, x, label, active ? C_GOLD : C_WHITE);
     mvprintw(y, x + 14, "[%-*.*s]", w, w, shown);
     if (active && (int)strlen(shown) < w) { attron(A_REVERSE); mvaddch(y, x + 15 + (int)strlen(shown), ' '); attroff(A_REVERSE); }
+}
+
+/* Ô nhập tên (UTF-8): độ rộng tính theo ký tự, không theo byte. */
+static void draw_name_field(int y, int cols, int w, const char *text, bool active) {
+    char line[LB_USER_MAX + 80];
+    int chars = utf8_chars(text), pad = chars < w ? w - chars : 0;
+    snprintf(line, sizeof(line), "Player Name  [%s%*s]", text, pad, "");
+    int x = (cols - (14 + w + 2)) / 2;
+    if (x < 0) x = 0;
+    draw_text(y, x, line, active ? C_GOLD : C_WHITE);
+    if (active && chars < w) { attron(A_REVERSE); mvaddch(y, x + 14 + chars, ' '); attroff(A_REVERSE); }
 }
 
 /* ---------- screens ---------- */
@@ -253,28 +258,15 @@ static void draw_menu(App *a, int rows, int cols) {
     frame(a, rows, cols, " MAIN MENU ", &bx, &bw, &by, &bh);
     for (size_t i = 0; i < sizeof(CASTLE_ART) / sizeof(CASTLE_ART[0]); i++) center(by + 1 + (int)i, cols, CASTLE_ART[i], C_MUTED);
     center(by + 9, cols, "~  CONQUEST: CASTLE ARENA  ~", C_GOLD);
-    static const char *items[] = { "Login", "Register", "Game Instructions", "Quit" };
-    for (int i = 0; i < 4; i++) {
+    draw_name_field(by + 11, cols, LB_NAME_MAX_CHARS + 2, a->user, a->menu_sel == 0);
+    static const char *items[] = { "", "PLAY GAME", "Game Instructions", "Quit" };
+    for (int i = 1; i < 4; i++) {
         char line[48];
         snprintf(line, sizeof(line), "%s %s %s", i == a->menu_sel ? ">>" : "  ", items[i], i == a->menu_sel ? "<<" : "  ");
         center(by + 11 + i, cols, line, i == a->menu_sel ? C_GOLD : C_WHITE);
     }
-    center(by + bh - 2, cols, "No TLS yet: use test accounts on localhost/LAN only.", C_MUTED);
-    footer(rows, "[Up/Down] Select   [Enter] Choose   [Esc] Quit");
-}
-
-static void draw_auth(App *a, int rows, int cols, bool reg) {
-    int bx, bw, by, bh;
-    frame(a, rows, cols, reg ? " REGISTER " : " LOGIN ", &bx, &bw, &by, &bh);
-    int x = bx + 6;
-    center(by + 2, cols, reg ? "Found a new account" : "Enter the keep", C_GOLD);
-    draw_field(by + 5, x, 24, "Username", a->user, false, a->field == 0);
-    draw_field(by + 7, x, 24, "Password", a->pass, true, a->field == 1);
-    char rules[120];
-    snprintf(rules, sizeof(rules), "Username %d-%d letters/digits/_ ; password %d-%d characters (hidden).", LB_USER_MIN, LB_USER_MAX, LB_PASS_MIN, LB_PASS_MAX);
-    draw_text(by + 10, x, rules, C_MUTED);
-    if (reg) draw_text(by + 11, x, "After registering you are logged in automatically.", C_MUTED);
-    footer(rows, "[Tab/Up/Down] Next field   [Enter] Submit   [Esc] Back");
+    center(by + bh - 2, cols, "Enter your nickname to join the conquest.", C_MUTED);
+    footer(rows, "[Type] Nickname   [Up/Down/Tab] Move   [Enter] Play / Choose   [Esc] Quit");
 }
 
 static void draw_lobby(App *a, int rows, int cols) {
@@ -295,14 +287,14 @@ static void draw_lobby(App *a, int rows, int cols) {
         draw_text(by + 2 + i - first, bx + 2, line, color);
         if (i == a->lobby_sel) attroff(A_REVERSE);
     }
-    footer(rows, "[Up/Down] Select   [Enter] Join   [C] Create room   [R] Refresh   [Esc/L] Log out");
+    footer(rows, "[Up/Down] Select   [Enter] Join   [C] Create room   [R] Refresh   [Esc/L] Leave lobby");
 }
 
 static void draw_create(App *a, int rows, int cols) {
     int bx, bw, by, bh;
     frame(a, rows, cols, " CREATE ROOM ", &bx, &bw, &by, &bh);
     center(by + 2, cols, "Name your war room", C_GOLD);
-    draw_field(by + 5, bx + 6, 32, "Room name", a->room_name, false, true);
+    draw_field(by + 5, bx + 6, 32, "Room name", a->room_name, true);
     char rules[80];
     snprintf(rules, sizeof(rules), "1-%d characters. Up to %d players, %d per team.", LB_ROOM_NAME_MAX, LB_ROOM_CAP, LB_TEAM_SIZE);
     draw_text(by + 8, bx + 6, rules, C_MUTED);
@@ -369,7 +361,7 @@ static void draw_help(App *a, int rows, int cols) {
     int bx, bw, by, bh;
     frame(a, rows, cols, " GAME INSTRUCTIONS ", &bx, &bw, &by, &bh);
     static const char *lines[] = {
-        "1. Register an account, then log in.",
+        "1. Type a nickname (3-20 letters) on the Main Menu and press Enter.",
         "2. In the Lobby create a room (C) or join one from the list (Enter).",
         "3. In the Waiting Room press T to choose a team (3 players per team).",
         "4. Press R when you are ready. Only the host can start the match,",
@@ -381,7 +373,8 @@ static void draw_help(App *a, int rows, int cols) {
         "   Q then 1/2/3 = wood/stone/iron question, answer A-D. Esc leaves.",
         "   Shop, bag, chat and castles arrive in later phases.",
         "",
-        "Security note: there is no TLS yet. Do not use real passwords.",
+        "Guest session: your nickname is not an account and is not verified; the",
+        "   network is not encrypted. Use it on a trusted LAN. Enter opens team chat.",
     };
     for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]) && (int)i < bh - 3; i++) draw_text(by + 2 + (int)i, bx + 3, lines[i], C_WHITE);
     footer(rows, "[Esc] Back");
@@ -394,8 +387,6 @@ static void render(App *a) {
     if (rows < 24 || cols < 80) { erase(); center(rows / 2, cols, "Terminal too small. Resize to at least 80x24.", C_GOLD); refresh(); return; }
     switch (a->scr) {
     case S_MENU: draw_menu(a, rows, cols); break;
-    case S_LOGIN: draw_auth(a, rows, cols, false); break;
-    case S_REGISTER: draw_auth(a, rows, cols, true); break;
     case S_LOBBY: draw_lobby(a, rows, cols); break;
     case S_CREATE: draw_create(a, rows, cols); break;
     case S_ROOM: draw_room(a, rows, cols); break;
@@ -420,33 +411,49 @@ static void edit_text(char *buf, size_t cap, wint_t k, bool username_chars) {
     buf[n + 1] = 0;
 }
 
+/* Thêm một ký tự (UTF-8) vào tên: tối đa LB_NAME_MAX_CHARS ký tự, chỉ BMP. Server vẫn kiểm tra lại toàn bộ. */
+static void edit_name(char *buf, size_t cap, wint_t k) {
+    size_t n = strlen(buf);
+    if (k == KEY_BACKSPACE || k == 127 || k == 8) {
+        while (n > 0) { unsigned char ch = (unsigned char)buf[--n]; buf[n] = 0; if ((ch & 0xC0) != 0x80) break; }
+        return;
+    }
+    if (k < 32 || k == 127 || (k >= 0x80 && k <= 0x9F) || k > 0xFFFF || (k >= KEY_MIN && k <= KEY_MAX)) return;
+    if (utf8_chars(buf) >= LB_NAME_MAX_CHARS) return;
+    char u[4];
+    int m = k < 0x80 ? (u[0] = (char)k, 1) : k < 0x800 ? (u[0] = (char)(0xC0 | k >> 6), u[1] = (char)(0x80 | (k & 0x3F)), 2)
+          : (u[0] = (char)(0xE0 | k >> 12), u[1] = (char)(0x80 | (k >> 6 & 0x3F)), u[2] = (char)(0x80 | (k & 0x3F)), 3);
+    if (n + (size_t)m >= cap) return;
+    memcpy(buf + n, u, (size_t)m);
+    buf[n + (size_t)m] = 0;
+}
+
+static void play(App *a) {
+    char name[LB_USER_MAX + 1];
+    if (!lb_normalize_name(a->user, strlen(a->user), name)) {
+        note(a, N_ERR, "Nickname must be %d-%d letters, digits, space, _ or -.", LB_NAME_MIN_CHARS, LB_NAME_MAX_CHARS);
+        a->menu_sel = 0;
+        return;
+    }
+    snprintf(a->user, sizeof(a->user), "%s", name);
+    start_action(a, A_JOIN, "Joining the lobby...");
+}
+
 static void key_menu(App *a, wint_t k) {
-    if (k == KEY_UP || k == L'w') a->menu_sel = (a->menu_sel + 3) % 4;
-    else if (k == KEY_DOWN || k == L's') a->menu_sel = (a->menu_sel + 1) % 4;
+    if (k == KEY_UP) a->menu_sel = (a->menu_sel + 3) % 4;
+    else if (k == KEY_DOWN || k == L'\t') a->menu_sel = (a->menu_sel + 1) % 4;
     else if (is_back(k)) a->running = false;
+    else if (a->menu_sel == 0) { if (is_enter(k)) play(a); else edit_name(a->user, sizeof(a->user), k); }   /* trong ô tên mọi phím là chữ (w/s không điều hướng) */
+    else if (k == L'w') a->menu_sel = (a->menu_sel + 3) % 4;
+    else if (k == L's') a->menu_sel = (a->menu_sel + 1) % 4;
     else if (is_enter(k)) {
         a->notice[0] = 0;
         switch (a->menu_sel) {
-        case 0: go(a, S_LOGIN); break;
-        case 1: go(a, S_REGISTER); break;
+        case 1: play(a); break;
         case 2: go(a, S_HELP); break;
         default: a->running = false;
         }
     }
-}
-
-static void key_auth(App *a, wint_t k, bool reg) {
-    if (is_back(k)) { memset(a->pass, 0, sizeof(a->pass)); go(a, S_MENU); return; }
-    if (k == L'\t' || k == KEY_DOWN || k == KEY_UP) { a->field ^= 1; return; }
-    if (is_enter(k)) {
-        if (a->field == 0) { a->field = 1; return; }
-        if (!lb_valid_username(a->user, strlen(a->user))) { note(a, N_ERR, "Username must be %d-%d letters, digits or _.", LB_USER_MIN, LB_USER_MAX); a->field = 0; return; }
-        if (!lb_valid_password(a->pass, strlen(a->pass))) { note(a, N_ERR, "Password must be %d-%d characters.", LB_PASS_MIN, LB_PASS_MAX); return; }
-        a->register_then_login = reg;
-        if (reg) start_action(a, A_REGISTER, "Creating account..."); else start_action(a, A_LOGIN, "Logging in...");
-        return;
-    }
-    if (a->field == 0) edit_text(a->user, sizeof(a->user), k, true); else edit_text(a->pass, sizeof(a->pass), k, false);
 }
 
 static void key_lobby(App *a, wint_t k) {
@@ -455,7 +462,7 @@ static void key_lobby(App *a, wint_t k) {
     else if (k == KEY_DOWN || k == L's') { if (a->lobby_sel + 1 < c->nrooms) a->lobby_sel++; }
     else if (k == L'c' || k == L'C') { a->room_name[0] = 0; go(a, S_CREATE); a->notice[0] = 0; }
     else if (k == L'r' || k == L'R') send_cmd(a, cl_list_rooms(c), "Refreshing...");
-    else if (k == L'l' || k == L'L' || is_back(k)) send_cmd(a, cl_logout(c), "Logging out...");
+    else if (k == L'l' || k == L'L' || is_back(k)) send_cmd(a, cl_guest_leave(c), "Leaving the lobby...");
     else if (is_enter(k) && c->nrooms > 0) send_cmd(a, cl_join_room(c, c->rooms[a->lobby_sel].id), "Joining room...");
 }
 
@@ -496,7 +503,7 @@ static const char *err_vi(int code, const char *fallback) {
     switch (code) {
     case CQ_E_GAME_OVER: return "Trận đấu đã kết thúc.";
     case CQ_E_BAD_MOVE: return "Không thể đi tới ô đó.";
-    case CQ_E_NO_MINE: return "Ở đây không có mỏ. Hãy đứng đúng ô của mỏ M1-M6.";
+    case CQ_E_NO_MINE: return "Hãy đến gần một mỏ hoặc lâu đài để tương tác.";
     case CQ_E_NO_QUIZ: return "Câu đố không còn hiệu lực. Nhấn Q để mở câu mới.";
     case CQ_E_HAVE_RIGHT: return "Đội bạn đã có quyền khai thác tài nguyên này ở mỏ này.";
     case CQ_E_RIGHT_LIMIT: return "Đội bạn đã đạt giới hạn số quyền khai thác.";
@@ -539,14 +546,44 @@ static void game_update(App *a) {
     if (!c->have_snapshot) return;
     int64_t now = cq_now_ms();
     /* 1. replies to the one outstanding move / quiz request */
-    if (a->move_req && (c->reply_req == a->move_req || now > a->move_deadline)) {
-        if (c->reply_req == a->move_req && c->reply_type == CQ_ERROR && c->error_code != CQ_E_BAD_MOVE)
-            bnote(a, "%s", err_vi(c->error_code, c->error_text));            /* a refused step is silent (walls, speed limit) */
-        a->move_req = 0;
+    if (a->move_req) {
+        bool replied = c->reply_req == a->move_req;
+        const GpPlayer *me0 = cl_game_player(c, c->user_id);
+        bool landed = me0 && me0->x == a->move_tx && me0->y == a->move_ty;
+        if (replied && c->reply_type == CQ_ERROR) {
+            if (c->error_code != CQ_E_BAD_MOVE) bnote(a, "%s", err_vi(c->error_code, c->error_text));   /* bước bị từ chối (cooldown/ô không kề) im lặng */
+            snprintf(a->dbg_move, sizeof(a->dbg_move), "rejected(%d,%d)", a->move_tx, a->move_ty);
+            if (!a->queued_dx && !a->queued_dy) {                                /* thử lại đúng hướng đó: cooldown không được làm mất bước hợp lệ */
+                a->queued_dx = a->move_tx - (me0 ? me0->x : a->move_tx); a->queued_dy = a->move_ty - (me0 ? me0->y : a->move_ty);
+                if (abs(a->queued_dx) + abs(a->queued_dy) != 1) a->queued_dx = a->queued_dy = 0;
+            }
+            a->move_req = 0;
+        } else if (replied && (landed || now - a->move_sent_ms > 300)) {         /* đã nhận MOVE_RESULT + PLAYER_MOVED */
+            a->move_ok_ms = now;
+            snprintf(a->dbg_move, sizeof(a->dbg_move), "ok(%d,%d)", a->move_tx, a->move_ty);
+            a->move_req = 0;
+        } else if (now > a->move_deadline) {
+            snprintf(a->dbg_move, sizeof(a->dbg_move), "timeout");
+            a->move_req = 0;
+        }
+    }
+    if (!a->move_req && (a->queued_dx || a->queued_dy)) {                       /* gửi bước đã xếp hàng, từ vị trí do SERVER xác nhận */
+        bool popup = s->chat_open || s->bag_open || s->quiz_open || s->shop_open;
+        const GpPlayer *me1 = cl_game_player(c, c->user_id);
+        if (!popup && !a->game_req && me1 && c->snap.state == 1 && now - a->move_ok_ms >= GE_MOVE_COOLDOWN_MS + 5) {
+            int nx = me1->x + a->queued_dx, ny = me1->y + a->queued_dy;
+            a->queued_dx = a->queued_dy = 0;
+            if (gm_in_bounds(nx, ny)) {
+                a->move_tx = nx; a->move_ty = ny; a->move_sent_ms = now;
+                a->move_req = cl_move(c, nx, ny);
+                a->move_deadline = now + 3000;
+            }
+        } else if (popup) a->queued_dx = a->queued_dy = 0;                      /* đang chat/quiz: không bao giờ di chuyển */
     }
     if (a->game_req) {
         if (c->reply_req == a->game_req) {
             if (c->reply_type == CQ_QUIZ_DATA && c->have_quiz) {
+                snprintf(a->dbg_act, sizeof(a->dbg_act), "quiz-data");
                 s->quiz_open = true;
                 g->mode = 2;
                 g->quiz_mine = c->quiz.mine;
@@ -566,6 +603,7 @@ static void game_update(App *a) {
                 /* thông báo do dòng Match Log mới nhất (dựng từ phản hồi của server) hiển thị ở bước 3 */
             } else {
                 bnote(a, "%s", err_vi(c->error_code, c->error_text));
+                snprintf(a->dbg_act, sizeof(a->dbg_act), "error %d", c->error_code);
                 if (s->quiz_open) close_popups(a);                       /* Shop/Kho giữ nguyên để người chơi thử lại */
             }
             a->game_req = 0;
@@ -653,14 +691,19 @@ static void game_update(App *a) {
         for (int i = c->nlog - 1; i >= 0; i--) if (!c->log_tick[i]) { bnote(a, "%s", c->log[i]); break; }
     }
     int site = current_location(s);
+    if (g_backend.debug) {                                                       /* chẩn đoán: chỉ dựng khi --debug */
+        int dd = 0, ns = gm_site_nearest(s->px, s->py, &dd);
+        snprintf(s->dbg, sizeof(s->dbg), "backend=%s | player=(%d,%d) | v=%u | nearest=%s | distance=%d | interact=%s | move=%s | act=%s",
+                 g_backend.name, s->px, s->py, c->pub, ns >= 0 ? gm_sites[ns].name : "-", dd, site >= 0 ? "yes" : "no", a->dbg_move, a->dbg_act);
+    } else s->dbg[0] = 0;
     if (site != a->last_site) {
         a->last_site = site;
-        if (site >= 0 && site < GM_MINES) bnote(a, "Đã đến %s. Nhấn Q để chọn tài nguyên và mở câu đố.", locations[site].name);
+        if (site >= 0 && site < GM_MINES) bnote(a, "Đã đến gần %s. Nhấn Q để chọn tài nguyên và mở câu đố.", locations[site].name);
         else if (site >= GM_MINES) {
             const UICastle *cc = &g->castle[site - GM_MINES];
-            if (cc->owner == g->my_team) bnote(a, "Đã đến %s (lâu đài của đội bạn). [F] Shop  [B] Kho  [E] Xây  [X] Phá bỏ phòng thủ.", locations[site].name);
-            else if (cc->def > 0) bnote(a, "Đã đến %s: còn phòng thủ DEF %u. Chọn vũ khí trong Kho (B) rồi nhấn T để tấn công.", locations[site].name, cc->def);
-            else bnote(a, "Đã đến %s: không có phòng thủ. Nhấn Q để trả lời câu đố khó và chiếm lâu đài.", locations[site].name);
+            if (cc->owner == g->my_team) bnote(a, "Đã đến gần %s (lâu đài của đội bạn). [F] Shop  [B] Kho  [E] Xây  [X] Phá bỏ phòng thủ.", locations[site].name);
+            else if (cc->def > 0) bnote(a, "Đã đến gần %s: còn phòng thủ DEF %u. Chọn vũ khí trong Kho (B) rồi nhấn T để tấn công.", locations[site].name, cc->def);
+            else bnote(a, "Đã đến gần %s: không có phòng thủ. Nhấn Q để trả lời câu đố khó và chiếm lâu đài.", locations[site].name);
         }
     }
     if (c->have_finished && !a->finish_noted) {
@@ -787,18 +830,15 @@ static void key_battle(App *a, wint_t k) {
     else if (k == KEY_DOWN || k == L's' || k == L'S') dy = 1;
     if (dx || dy) {
         const GpPlayer *me = cl_game_player(c, c->user_id);
-        if (!me || a->move_req || a->game_req || c->snap.state != 1) return;
-        int nx = me->x + dx, ny = me->y + dy;
-        if (!gm_in_bounds(nx, ny)) return;                               /* convenience only: the server decides */
-        a->move_req = cl_move(c, nx, ny);
-        a->move_deadline = cq_now_ms() + 3000;
+        if (!me || a->game_req || c->snap.state != 1) return;
+        a->queued_dx = dx; a->queued_dy = dy;                            /* hướng mới nhất thắng; game_update gửi khi không còn bước nào đang chờ */
         return;
     }
     if (k == L'q' || k == L'Q') {
         if (c->snap.state != 1) { bnote(a, "Trận đấu đã kết thúc."); return; }
         if (a->move_req) return;
         int site = current_location(s);
-        if (site < 0) bnote(a, "Hãy đứng đúng ô của một mỏ (M1-M6) rồi nhấn Q.");
+        if (site < 0) bnote(a, "Hãy đến gần một mỏ hoặc lâu đài để tương tác.");
         else if (site >= GM_MINES) { if (!a->game_req) send_game(a, cl_interact(c, 0)); }     /* quiz chiếm lâu đài: server kiểm tra vị trí/chủ/phòng thủ */
         else { s->quiz_open = true; g->mode = 1; }
     }
@@ -809,8 +849,6 @@ static void on_key(App *a, wint_t k) {
     if (busy(a) && a->scr != S_BATTLE) return;         /* one request at a time; the deadline frees the UI */
     switch (a->scr) {
     case S_MENU: key_menu(a, k); break;
-    case S_LOGIN: key_auth(a, k, false); break;
-    case S_REGISTER: key_auth(a, k, true); break;
     case S_LOBBY: key_lobby(a, k); break;
     case S_CREATE: key_create(a, k); break;
     case S_ROOM: key_room(a, k); break;
@@ -841,7 +879,11 @@ int main(int argc, char **argv) {
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
     signal(SIGPIPE, SIG_IGN);
-    backend_detect();
+    if (backend_detect() != 0) {
+        fprintf(stderr, "Sixel was forced (--renderer=sixel) but cannot be used: %s.\nUse --renderer=auto or --renderer=halfblock, or run in a Sixel-capable terminal (Windows Terminal 1.22+).\n", g_backend.detail);
+        graphics_assets_free(&assets);
+        return 2;
+    }
     initscr();
     cbreak(); noecho(); keypad(stdscr, TRUE); set_escdelay(60); nodelay(stdscr, TRUE); curs_set(0);
     graphics_init_colors();

@@ -20,9 +20,7 @@ typedef struct {
     char log_dir[256];             /* per-worker log files; empty = stderr */
     ServerMode mode;
     char dev_user[24];             /* tên tài khoản được phép "Start (test)" bỏ qua điều kiện đủ người; rỗng = tắt (mặc định) */
-    char db_path[256];             /* accounts database (MODE_LOBBY) */
-    bool pw_fast;                  /* minimum Argon2id cost: TESTS ONLY */
-    int auth_fail_limit, auth_window_ms, auth_block_ms, register_limit;
+    int join_limit, join_window_ms;  /* GUEST_JOIN mỗi cửa sổ mỗi IP (chống spam tạo session) */
     int match_init_ms;             /* how long the supervisor waits for a new match worker to report READY */
     /* Phase 4: Game Engine. 0 = mặc định của game_config.h; chỉ test mới đổi (chu kỳ/giờ trận rút ngắn để khỏi chờ 4 giờ). */
     int tick_ms, match_ms, move_cooldown_ms;
@@ -32,7 +30,7 @@ typedef struct {
 typedef enum { WR_ECHO = 0, WR_LOBBY, WR_MATCH } WorkerRole;
 typedef struct {
     WorkerRole role;
-    uint32_t id;                   /* match id (WR_ECHO / WR_MATCH); 0 for the lobby */
+    uint32_t id;                   /* match id (WR_ECHO / WR_MATCH); lobby: thế hệ (tăng mỗi lần khởi động lại), dùng để tạo Player ID không trùng */
     uint32_t room_id;              /* WR_MATCH: the lobby room this match was started from */
     int capacity;                  /* maximum simultaneous connections */
 } WorkerSpec;

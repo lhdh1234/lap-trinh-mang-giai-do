@@ -19,7 +19,7 @@ typedef struct {
     unsigned gen;                         /* đổi mỗi khi tranh Battlefield phải vẽ lại (vị trí, đội, kết nối) */
     int my_team, state;                   /* state: 1 đang chạy, 2 đã kết thúc */
     int nplayers;
-    struct { int team, x, y; bool me; char name[24]; } p[UI_MAX_PLAYERS];    /* chỉ người đang kết nối */
+    struct { int team, x, y; bool me; char name[64]; } p[UI_MAX_PLAYERS];    /* chỉ người đang kết nối */
     unsigned res[3][4];
     unsigned rights[3];                   /* bit = mine*3 + res */
     int rank[3];                          /* thứ tự đội, hạng 1 trước */
@@ -30,7 +30,7 @@ typedef struct {
     /* Phase 5: mọi giá trị dưới đây do server gửi; UI không tính giá hay trừ tài nguyên. */
     UICastle castle[3];
     int nchat;                            /* Phase 6: chat đội, tối đa 8 dòng mới nhất (do server gửi, đã kiểm tra) */
-    struct { int team; char name[24]; char text[204]; } chat[8];
+    struct { int team; char name[64]; char text[204]; } chat[8];
     int ncat;
     UIItem cat[UI_ITEMS];
     unsigned inv[UI_ITEMS];               /* kho của đội mình */
@@ -44,7 +44,8 @@ typedef struct {
     int selected_answer; bool quiz_open, shop_open; char notice[128];
     /* Real client only: identity shown in the Battlefield header, as the SERVER reported it. All empty in ui-demo,
      * which keeps its mock header. */
-    bool real; char hdr_match[24], hdr_team[32], hdr_player[32];
+    bool real; char hdr_match[24], hdr_team[32], hdr_player[64];
+    char dbg[220];                      /* --debug: dòng chẩn đoán di chuyển/tương tác (rỗng nếu không bật) */
     const UIGame *game;                 /* NULL = mock (ui-demo) */
 } UIState;
 

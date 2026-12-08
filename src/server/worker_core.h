@@ -14,7 +14,7 @@ typedef struct Conn {
     int fd;
     ConnState state;
     uint32_t session;
-    char name[CQ_NAME_MAX + 1];
+    char name[64];                 /* HELLO client name; trong trận: nickname của người chơi (tối đa LB_USER_MAX = 60 byte) */
     char peer[32];
     InBuf in;
     OutQ out;

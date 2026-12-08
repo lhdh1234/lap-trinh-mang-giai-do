@@ -275,6 +275,7 @@ static void test_invalid_input_is_rejected_safely(void) {
     struct { const char *name; bool hello_first; uint8_t type; uint8_t version; uint32_t plen; const char *payload; size_t plen_sent; int code; bool raw_http; } cases[] = {
         { "bad magic (HTTP request)", false, 0, 0, 0, NULL, 0, CQ_E_BAD_FRAME, true },
         { "unsupported version",      false, CQ_HELLO, 9, 1, "x", 1, CQ_E_UNSUPPORTED_VERSION, false },
+        { "old v1 client (password)", false, CQ_HELLO, 1, 1, "x", 1, CQ_E_UNSUPPORTED_VERSION, false },
         { "unknown type 0",           false, 0, CQ_VERSION, 0, NULL, 0, CQ_E_BAD_TYPE, false },
         { "unknown type 99",          false, 99, CQ_VERSION, 0, NULL, 0, CQ_E_BAD_TYPE, false },
         { "oversized payload length", false, CQ_ECHO, CQ_VERSION, CQ_MAX_PAYLOAD + 1, NULL, 0, CQ_E_TOO_LARGE, false },

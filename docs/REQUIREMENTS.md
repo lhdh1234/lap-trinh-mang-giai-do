@@ -59,7 +59,7 @@ Chưa triển khai mã game, network, giao diện tương tác, lưu trữ tài 
 Các lựa chọn dưới đây chỉ để demo Lobby chạy được; được định nghĩa tập trung ở `include/conquest/lobby_config.h` và có thể đổi mà không sửa logic. **Điểm 6 và 7 ở trên vẫn mở.**
 
 - **Điểm 6 (số đội/người):** demo dùng `LB_TEAMS = 3` (Red/Blue/Purple theo mock UI), tối đa 3 người/đội (yêu cầu đã nêu), phòng tối đa 9. Đổi đội trước khi bắt đầu được; sau khi bắt đầu thì không. Điều kiện bắt đầu demo: ≥ 2 đội có người, mọi thành viên có đội và Ready (kể cả chủ phòng). Đội không cần đầy.
-- **Điểm 7 (đăng nhập):** demo dùng tài khoản username + mật khẩu tự đăng ký, lưu SQLite cục bộ (`data/conquest.db`, không commit), mật khẩu băm Argon2id. Đăng nhập trùng: người đến trước giữ phiên, người sau bị từ chối. Chưa có TLS (chỉ localhost/LAN).
+- **Điểm 7 (vào game):** *lịch sử Phase 3:* tài khoản username + mật khẩu (SQLite, Argon2id). **Hiện hành (yêu cầu "Simplify Player Entry & Guest Session"):** người chơi chỉ nhập **nickname**; không mật khẩu, không đăng ký/đăng nhập, không CSDL. Server cấp Player ID và phiên theo kết nối. Nickname 3–20 ký tự Unicode (BMP, hỗ trợ tiếng Việt), đã trim, không ký tự điều khiển/ANSI/bidi/zero-width; không phân biệt hoa/thường; trùng → `NAME_ALREADY_IN_USE` (không tự thêm hậu tố). Tên được giữ khi sang Match Worker và tự giải phóng khi ngắt kết nối/hết trận/Match Worker chết. **Giới hạn đã biết:** danh tính không được xác minh; không TLS (chỉ localhost/LAN).
 - Tên phòng do người tạo đặt; mã trận do server cấp (tăng dần). Đây chỉ là mã hiển thị, không phải luật.
 
 ## Quyết định tạm thời Phase 4 (chưa được xác nhận — không đóng điểm mở)
@@ -107,3 +107,6 @@ Chỉ để demo Castle & Combat chạy được; tập trung ở `game_config.h
 | Sau khi hết trận | chat đóng (`GAME_OVER`) | có cho chat ở màn kết quả không |
 | Ngắt kết nối | người chơi đánh dấu offline, trận tiếp tục, kho/tài nguyên đội giữ nguyên; **không reconnect** | có cần reconnect/phục hồi phiên |
 | Đồng bộ | phiên bản công khai + resync theo yêu cầu (1/s) | — |
+
+## Chính sách vùng tương tác (Movement & Interaction Bug Fix, 2026-12-08)
+Đề bài chỉ nói người chơi "đến/đứng ở" mỏ hoặc lâu đài; việc bắt buộc đứng **đúng một ô** của bản đồ logic là cách cài đặt demo của Phase 4, không phải luật đã xác nhận. Vì sprite địa điểm chiếm nhiều ô lưới (lâu đài ≈ 13×7, mỏ ≈ 8×4 ô) nên người chơi thấy mình "đã chạm" địa điểm nhưng server vẫn từ chối Q. **Chính sách demo mới:** tương tác được khi khoảng cách Chebyshev từ người chơi tới địa điểm ≤ `GE_INTERACT_RADIUS` (= 4 ô, một nơi cấu hình ở `game_config.h`); nhiều địa điểm trong tầm thì chọn địa điểm **gần nhất** (hòa → chỉ số nhỏ hơn). Áp dụng nhất quán cho Q (câu đố mỏ/lâu đài), Shop, xây/phá bỏ phòng thủ và tấn công. Không tương tác từ xa. Server xác thực bằng `gm_site_near`, client gợi ý bằng đúng hàm đó. Không đổi giá, sản lượng, ATK/DEF hay luật chiếm/phá. Muốn quay lại luật cũ: đặt `GE_INTERACT_RADIUS 0`.

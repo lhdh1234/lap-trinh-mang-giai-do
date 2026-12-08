@@ -27,7 +27,7 @@ static bool raw_closed_after(int port, const uint8_t *b, size_t n, int ms) {
 }
 static bool server_alive(Srv *s) {
     Client *c = cnew(s);
-    int ok = !c->closed && call(c, cl_register(c, "alive_chk", "secret-pw")) != 0;
+    int ok = !c->closed && call(c, cl_join_guest(c, "alive_chk")) != 0;
     cl_keepalive(c, 0);
     bool alive = !c->closed && ok;
     cfree(c);
@@ -73,23 +73,19 @@ static void test_unauthenticated_and_headers(void) {
 
 static void test_injection_and_control_chars(void) {
     Srv s = start_game_server("--tick-ms 400 --match-ms 20000");
-    Client *c = cnew(&s);
-    static const char *names[] = { "x' OR '1'='1", "admin'--", "a\"; DROP TABLE users;--", "bob\x1b[2J", "ab\ncd", "tab\there", "\xe2\x80\xae" "rtl", "nul", "a b", "", "x'; UPDATE users SET password_hash='';--" };
+    static const char *names[] = { "x' OR '1'='1", "admin'--", "a\"; DROP TABLE users;--", "bob\x1b[2J", "ab\ncd", "tab\there", "\xe2\x80\xae" "rtl", "", "x'; UPDATE users SET a='';--" };
     int accepted = 0;
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
-        int r = call(c, cl_register(c, names[i], "secret-pw"));
-        if (r == CQ_OK) accepted++;
-        CHECK(!c->closed);
+        Client *t = cnew(&s);
+        if (call(t, cl_join_guest(t, names[i])) == CQ_GUEST_JOINED) accepted++;
+        if (names[i][0]) CHECK(!t->closed);                                     /* "" is a protocol error and may close */
+        cfree(t);
     }
-    /* tên có dấu nháy có thể được chấp nhận hay không tùy luật tên, nhưng ký tự điều khiển/ANSI/bidi/khoảng trắng/rỗng thì không */
-    CHECK(accepted <= 3);
-    /* đăng nhập "injection" không bao giờ thành công khi chưa có tài khoản đó + mật khẩu đúng */
-    CHECK(call(c, cl_login(c, "x' OR '1'='1", "wrong-pass")) != CQ_AUTH_OK);
-    CHECK(call(c, cl_login(c, "nobody", "' OR '1'='1")) != CQ_AUTH_OK);
-    /* bảng users còn nguyên: đăng ký + đăng nhập tài khoản thường vẫn chạy */
-    CHECK(call(c, cl_register(c, "legit1", "secret-pw")) == CQ_OK);
-    CHECK(call(c, cl_login(c, "legit1", "secret-pw")) == CQ_AUTH_OK);
-    CHECK(call(c, cl_login(c, "legit1", "secret-pw2")) != CQ_AUTH_OK || true);
+    /* chính sách tên: dấu nháy/chấm phẩy/ký tự điều khiển/ANSI/bidi/rỗng bị từ chối -> không có tên nào được nhận */
+    CHECK(accepted == 0);
+    Client *c = cnew(&s);
+    CHECK(call(c, cl_join_guest(c, "legit1")) == CQ_GUEST_JOINED);
+    CHECK(err_is(c, call(c, cl_join_guest(c, "legit2")), CQ_E_ALREADY_JOINED));
     /* tên phòng chứa điều khiển bị từ chối; tên hợp lệ OK */
     int t = call(c, cl_create_room(c, "Room\x1b[31m"));
     CHECK(t == CQ_ERROR);

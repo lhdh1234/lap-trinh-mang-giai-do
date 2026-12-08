@@ -1,6 +1,5 @@
 /* Integration tests for Phase 3: the real cq_server (lobby worker + forked match workers) driven over TCP through
- * the same client model the Terminal UI uses. Each test starts its own server with a fresh account database.
- * Argon2id runs at its minimum cost (--pwhash-fast) so that dozens of registrations stay quick.
+ * the same client model the Terminal UI uses. Each test starts its own server; players enter with a guest nickname.
  * Server binary: $CQ_SERVER_BIN or build/cq_server. */
 #include "check.h"
 #include "conquest/client_model.h"
@@ -16,23 +15,20 @@
 #include <unistd.h>
 
 /* ---------- server control ---------- */
-typedef struct { pid_t pid; int port; char db[160]; } Srv;
+typedef struct { pid_t pid; int port; } Srv;
 static pid_t g_started[64];
-static int g_nstarted, g_seq;
+static int g_nstarted;
 static void kill_leftovers(void) { for (int i = 0; i < g_nstarted; i++) kill(g_started[i], SIGKILL); }
 
 static Srv srv_start(const char *args) {
     const char *bin = getenv("CQ_SERVER_BIN");
     if (!bin) bin = "build/cq_server";
-    Srv s = { 0, 0, "" };
-    snprintf(s.db, sizeof(s.db), "build/test-lobby-%d-%d.db", (int)getpid(), g_seq++);
-    unlink(s.db);
+    Srv s = { 0, 0 };
     char copy[512];
     snprintf(copy, sizeof(copy), "%s", args);
     char *argv[40];
     int n = 0;
-    argv[n++] = (char *)bin; argv[n++] = "--port"; argv[n++] = "0"; argv[n++] = "--pwhash-fast";
-    argv[n++] = "--db"; argv[n++] = s.db; argv[n++] = "--worker-idle-ms"; argv[n++] = "30000";
+    argv[n++] = (char *)bin; argv[n++] = "--port"; argv[n++] = "0"; argv[n++] = "--worker-idle-ms"; argv[n++] = "30000";
     for (char *t = strtok(copy, " "); t && n < 38; t = strtok(NULL, " ")) argv[n++] = t;
     argv[n] = NULL;
     int pfd[2];
@@ -78,7 +74,6 @@ static int srv_stop(Srv *s, int sig, int timeout_ms) {
         }
         usleep(10000);
     }
-    unlink(s->db);
     return result;
 }
 
@@ -143,8 +138,7 @@ static Client *cnew(Srv *s) {
 static int call(Client *c, uint32_t req) { return cl_call(c, req, 4000); }
 static Client *login_as(Srv *s, const char *name) {
     Client *c = cnew(s);
-    if (call(c, cl_register(c, name, "secret-pw")) != CQ_OK) printf("  register '%s' failed: %s\n", name, c->error_text);
-    if (call(c, cl_login(c, name, "secret-pw")) != CQ_AUTH_OK) printf("  login '%s' failed: %s\n", name, c->error_text);
+    if (call(c, cl_join_guest(c, name)) != CQ_GUEST_JOINED) printf("  join '%s' failed: %s\n", name, c->error_text);
     return c;
 }
 static void cfree(Client *c) { if (!c) return; cl_close(c, false); free(c); }
@@ -185,74 +179,109 @@ static void make_room(Srv *s, Client **cs, int n, const char *prefix, const char
     for (int i = host_ready ? 0 : 1; i < n; i++) call(cs[i], cl_ready(cs[i], true));
 }
 
-/* ======================= AUTHENTICATION & SESSIONS ======================= */
-static void test_register_login_logout(void) {
+/* ======================= GUEST SESSIONS ======================= */
+/* Hand-built GUEST_JOIN (1 length byte + name bytes) so that the client helper cannot pre-filter bad input. */
+static int raw_join(Client *c, const char *name, size_t n) {
+    uint8_t buf[200];
+    buf[0] = (uint8_t)n;
+    memcpy(buf + 1, name, n);
+    return call(c, nc_send(&c->nc, CQ_GUEST_JOIN, buf, n + 1));
+}
+
+static void test_guest_join_leave(void) {
     Srv s = srv_start("");
     Client *a = cnew(&s), *b = cnew(&s);
     CHECK(a->connected && b->connected);
-    CHECK(call(a, cl_register(a, "alice", "secret1")) == CQ_OK && a->registered_ok);
-    CHECK(err_is(a, call(a, cl_register(a, "alice", "secret2")), CQ_E_USERNAME_TAKEN));
-    CHECK(err_is(a, call(a, cl_register(a, "ALICE", "secret3")), CQ_E_USERNAME_TAKEN));        /* case-insensitive */
-    CHECK(err_is(a, call(a, cl_register(a, "ab", "secret3")), CQ_E_INVALID_INPUT));            /* name too short */
-    CHECK(err_is(a, call(a, cl_register(a, "bad name", "secret3")), CQ_E_INVALID_INPUT));
-    CHECK(err_is(a, call(a, cl_register(a, "carol", "12345")), CQ_E_INVALID_INPUT));           /* password too short */
-    {   /* lengths that the client helper refuses to build are sent by hand */
-        uint8_t big[100]; size_t n = 0;
-        big[n++] = 30; memset(big + n, 'a', 30); n += 30; big[n++] = 8; memcpy(big + n, "password", 8); n += 8;
-        CHECK(err_is(a, call(a, nc_send(&a->nc, CQ_REGISTER, big, n)), CQ_E_INVALID_INPUT));    /* 30-char name */
-        n = 0; big[n++] = 5; memcpy(big + n, "carol", 5); n += 5; big[n++] = 65; memset(big + n, 'p', 65); n += 65;
-        CHECK(err_is(a, call(a, nc_send(&a->nc, CQ_REGISTER, big, n)), CQ_E_INVALID_INPUT));    /* 65-char password */
-    }
-    CHECK(err_is(a, call(a, cl_login(a, "alice", "wrong-pass")), CQ_E_AUTH_FAILED));
-    CHECK(err_is(a, call(a, cl_login(a, "nobody", "secret1")), CQ_E_AUTH_FAILED));
-    char wrong_text[CQ_ERROR_TEXT_MAX + 1];
-    snprintf(wrong_text, sizeof(wrong_text), "%s", a->error_text);
-    call(a, cl_login(a, "alice", "wrong-pass"));
-    CHECK(!strcmp(wrong_text, a->error_text));                                                  /* same message: no user enumeration */
-    CHECK(!a->logged_in);
-    CHECK(call(a, cl_login(a, "alice", "secret1")) == CQ_AUTH_OK && a->logged_in && !strcmp(a->username, "alice") && a->user_id > 0);
-    CHECK(err_is(a, call(a, cl_login(a, "alice", "secret1")), CQ_E_ALREADY_AUTHENTICATED));    /* one session per connection */
-    CHECK(err_is(a, call(a, cl_register(a, "dave01", "secret1")), CQ_E_ALREADY_AUTHENTICATED));
-    CHECK(err_is(b, call(b, cl_login(b, "alice", "secret1")), CQ_E_ALREADY_LOGGED_IN));        /* policy: first login wins */
-    CHECK(call(a, cl_logout(a)) == CQ_OK && !a->logged_in);
-    CHECK(err_is(a, call(a, cl_list_rooms(a)), CQ_E_NOT_AUTHENTICATED));                       /* logged out: lobby is closed again */
-    CHECK(call(b, cl_login(b, "alice", "secret1")) == CQ_AUTH_OK);                             /* the account was released */
-    cl_close(b, false);                                                                         /* abrupt disconnect without logout */
+    CHECK(call(a, cl_join_guest(a, "alice")) == CQ_GUEST_JOINED && a->logged_in && !strcmp(a->username, "alice") && a->user_id > 0);
+    CHECK(err_is(b, call(b, cl_join_guest(b, "alice")), CQ_E_NAME_ALREADY_IN_USE));             /* duplicate nickname */
+    CHECK(err_is(b, call(b, cl_join_guest(b, "ALICE")), CQ_E_NAME_ALREADY_IN_USE));             /* case-insensitive */
+    CHECK(err_is(b, call(b, cl_join_guest(b, " alice ")), CQ_E_NAME_ALREADY_IN_USE));           /* trimmed before comparing */
+    CHECK(!b->logged_in && !b->closed);                                                         /* stays on the name screen, no auto suffix */
+    CHECK(err_is(a, call(a, cl_join_guest(a, "alice2")), CQ_E_ALREADY_JOINED));                 /* one session per connection */
+    CHECK(err_is(a, call(a, cl_join_guest(a, "other-name")), CQ_E_ALREADY_JOINED));
+    CHECK(!strcmp(a->username, "alice"));
+    CHECK(call(b, cl_join_guest(b, "Trần Văn Đạt")) == CQ_GUEST_JOINED && !strcmp(b->username, "Trần Văn Đạt"));   /* Vietnamese UTF-8 */
+    CHECK(b->user_id != a->user_id);                                                            /* server-assigned, unique */
+    CHECK(call(a, cl_guest_leave(a)) == CQ_OK && !a->logged_in);
+    CHECK(err_is(a, call(a, cl_list_rooms(a)), CQ_E_NO_SESSION));                               /* lobby closed again */
+    CHECK(call(b, cl_join_guest(b, "alice")) == CQ_E_ALREADY_JOINED || b->logged_in);           /* b keeps its own session */
+    Client *c = cnew(&s);
+    CHECK(call(c, cl_join_guest(c, "alice")) == CQ_GUEST_JOINED);                               /* name released by GUEST_LEAVE */
+    cl_close(c, false);                                                                         /* abrupt disconnect */
     int ok = 0;
-    for (int i = 0; i < 40 && !ok; i++) { usleep(50000); ok = call(a, cl_login(a, "alice", "secret1")) == CQ_AUTH_OK; }
-    CHECK(ok);                                                                                  /* session revoked on disconnect */
-    cfree(a); cfree(b);
+    for (int i = 0; i < 40 && !ok; i++) { usleep(50000); ok = call(a, cl_join_guest(a, "alice")) == CQ_GUEST_JOINED; }
+    CHECK(ok);                                                                                  /* name released on disconnect */
+    cfree(a); cfree(b); cfree(c);
     CHECK(srv_stop(&s, SIGTERM, 5000) == 0);
 }
 
-static void test_lobby_requires_login(void) {
+static void test_guest_invalid_names(void) {
+    Srv s = srv_start("");
+    Client *a = cnew(&s);
+    CHECK(err_is(a, raw_join(a, "ab", 2), CQ_E_INVALID_INPUT));                                 /* too short */
+    CHECK(err_is(a, raw_join(a, "   ", 3), CQ_E_INVALID_INPUT));                                /* blank */
+    CHECK(err_is(a, raw_join(a, "abcdefghijklmnopqrstu", 21), CQ_E_INVALID_INPUT));             /* 21 chars */
+    CHECK(err_is(a, raw_join(a, "bad\x01name", 8), CQ_E_INVALID_INPUT));                        /* control char */
+    CHECK(err_is(a, raw_join(a, "bad\x1b[31mred", 11), CQ_E_INVALID_INPUT));                    /* ANSI escape */
+    CHECK(err_is(a, raw_join(a, "bad;name", 8), CQ_E_INVALID_INPUT));                           /* punctuation outside the policy */
+    CHECK(err_is(a, raw_join(a, "\xff\xfe\xfd\xfc", 4), CQ_E_INVALID_INPUT));                   /* malformed UTF-8 */
+    CHECK(err_is(a, raw_join(a, "a\xe2\x80\xae" "bc", 6), CQ_E_INVALID_INPUT));                 /* bidi override */
+    CHECK(!a->closed && !a->logged_in);
+    CHECK(call(a, cl_join_guest(a, "Nguyễn Hoàng")) == CQ_GUEST_JOINED);                        /* 12 chars, 14+ bytes: counted in characters */
+    cfree(a);
+    CHECK(srv_stop(&s, SIGTERM, 5000) == 0);
+}
+
+static void test_lobby_requires_session(void) {
     Srv s = srv_start("");
     Client *c = cnew(&s);
-    CHECK(err_is(c, call(c, cl_list_rooms(c)), CQ_E_NOT_AUTHENTICATED));
-    CHECK(err_is(c, call(c, cl_create_room(c, "x")), CQ_E_NOT_AUTHENTICATED));
-    CHECK(err_is(c, call(c, cl_join_room(c, 1)), CQ_E_NOT_AUTHENTICATED));
-    CHECK(err_is(c, call(c, cl_leave_room(c)), CQ_E_NOT_AUTHENTICATED));
-    CHECK(err_is(c, call(c, cl_join_team(c, 1)), CQ_E_NOT_AUTHENTICATED));
-    CHECK(err_is(c, call(c, cl_leave_team(c)), CQ_E_NOT_AUTHENTICATED));
-    CHECK(err_is(c, call(c, cl_ready(c, true)), CQ_E_NOT_AUTHENTICATED));
-    CHECK(err_is(c, call(c, cl_start_match(c)), CQ_E_NOT_AUTHENTICATED));
-    CHECK(err_is(c, call(c, cl_logout(c)), CQ_E_NOT_AUTHENTICATED));
+    CHECK(err_is(c, call(c, cl_list_rooms(c)), CQ_E_NO_SESSION));
+    CHECK(err_is(c, call(c, cl_create_room(c, "x")), CQ_E_NO_SESSION));
+    CHECK(err_is(c, call(c, cl_join_room(c, 1)), CQ_E_NO_SESSION));
+    CHECK(err_is(c, call(c, cl_leave_room(c)), CQ_E_NO_SESSION));
+    CHECK(err_is(c, call(c, cl_join_team(c, 1)), CQ_E_NO_SESSION));
+    CHECK(err_is(c, call(c, cl_leave_team(c)), CQ_E_NO_SESSION));
+    CHECK(err_is(c, call(c, cl_ready(c, true)), CQ_E_NO_SESSION));
+    CHECK(err_is(c, call(c, cl_start_match(c)), CQ_E_NO_SESSION));
+    CHECK(err_is(c, call(c, cl_guest_leave(c)), CQ_E_NO_SESSION));
     CHECK(!c->closed && !c->in_room);                                                          /* refused, but the connection is fine */
-    CHECK(call(c, cl_register(c, "erin", "secret-pw")) == CQ_OK);
+    CHECK(call(c, cl_join_guest(c, "erin")) == CQ_GUEST_JOINED);
     cfree(c);
     CHECK(srv_stop(&s, SIGTERM, 5000) == 0);
 }
 
-static void test_login_rate_limit(void) {
-    Srv s = srv_start("--auth-fail-limit 3 --auth-block-ms 1500");
-    Client *a = cnew(&s), *b = cnew(&s);
-    CHECK(call(a, cl_register(a, "victim", "secret-pw")) == CQ_OK);
-    for (int i = 0; i < 3; i++) CHECK(err_is(a, call(a, cl_login(a, "victim", "guess-number-x")), CQ_E_AUTH_FAILED));
-    CHECK(err_is(a, call(a, cl_login(a, "victim", "secret-pw")), CQ_E_RATE_LIMITED));          /* even the right password is refused now */
-    CHECK(err_is(b, call(b, cl_login(b, "victim", "secret-pw")), CQ_E_RATE_LIMITED));          /* limit is per source address, not per connection */
+static void test_concurrent_same_name(void) {
+    Srv s = srv_start("");
+    enum { N = 6 };
+    Client *c[N];
+    uint32_t rq[N];
+    for (int i = 0; i < N; i++) c[i] = cnew(&s);
+    for (int i = 0; i < N; i++) rq[i] = cl_join_guest(c[i], "Racer");                           /* all requests in flight at once */
+    int won = 0, lost = 0;
+    for (int i = 0; i < N; i++) {
+        int r = call(c[i], rq[i]);
+        if (r == CQ_GUEST_JOINED) won++; else if (c[i]->error_code == CQ_E_NAME_ALREADY_IN_USE) lost++;
+    }
+    CHECK(won == 1 && lost == N - 1);                                                           /* exactly one session owns the nickname */
+    for (int i = 0; i < N; i++) cfree(c[i]);
+    CHECK(srv_stop(&s, SIGTERM, 5000) == 0);
+}
+
+static void test_join_rate_limit(void) {
+    Srv s = srv_start("--join-limit 4 --join-window-ms 1500");
+    Client *a = cnew(&s);
+    int limited = 0;
+    for (int i = 0; i < 8 && !limited; i++) {
+        char nm[16];
+        snprintf(nm, sizeof(nm), "spam%02d", i);
+        int r = call(a, cl_join_guest(a, nm));
+        if (r == CQ_GUEST_JOINED) call(a, cl_guest_leave(a));
+        else limited = a->error_code == CQ_E_RATE_LIMITED;
+    }
+    CHECK(limited);                                                                             /* session creation is rate limited per IP */
     sleep(2);
-    CHECK(call(a, cl_login(a, "victim", "secret-pw")) == CQ_AUTH_OK);                          /* block expired */
-    cfree(a); cfree(b);
+    CHECK(call(a, cl_join_guest(a, "afterwait")) == CQ_GUEST_JOINED);                           /* window expired */
+    cfree(a);
     CHECK(srv_stop(&s, SIGTERM, 5000) == 0);
 }
 
@@ -260,13 +289,12 @@ static void test_malformed_requests(void) {
     Srv s = srv_start("");
     Client *a = cnew(&s), *b = cnew(&s), *c = cnew(&s);
     uint8_t one = 1;
-    nc_send(&a->nc, CQ_LOGIN, &one, 1);                                                         /* payload too short for the type */
+    nc_send(&a->nc, CQ_GUEST_JOIN, &one, 1);                                                         /* payload too short for the type */
     CHECK(cl_wait_until(a, p_closed, NULL, 3000) == 1 && a->error_code == CQ_E_BAD_PAYLOAD);
     uint8_t liar[4] = { 200, 'a', 'b', 'c' };                                                   /* well-sized, lies about string length */
-    CHECK(err_is(b, call(b, nc_send(&b->nc, CQ_LOGIN, liar, sizeof(liar))), CQ_E_INVALID_INPUT));
+    CHECK(err_is(b, call(b, nc_send(&b->nc, CQ_GUEST_JOIN, liar, sizeof(liar))), CQ_E_INVALID_INPUT));
     CHECK(!b->closed);
-    call(b, cl_register(b, "frank", "secret-pw"));
-    CHECK(b->registered_ok);                                                                    /* still usable afterwards */
+    CHECK(call(b, cl_join_guest(b, "frank")) == CQ_GUEST_JOINED);                                                                    /* still usable afterwards */
     nc_send(&c->nc, CQ_ROOM_LIST, (const uint8_t *)"\0\0", 2);                                  /* a server-to-client type */
     CHECK(cl_wait_until(c, p_closed, NULL, 3000) == 1 && c->error_code == CQ_E_BAD_STATE);
     cfree(a); cfree(b); cfree(c);
@@ -482,7 +510,7 @@ static void test_start_match_hands_room_to_one_worker(void) {
     for (int i = 0; i < 60 && !ok; i++) { call(d, cl_list_rooms(d)); ok = d->nrooms == 0; if (!ok) usleep(50000); }
     CHECK(ok); (void)zero;
     Client *again = cnew(&s);
-    CHECK(call(again, cl_login(again, "pl0", "secret-pw")) == CQ_AUTH_OK);                      /* accounts were released */
+    CHECK(call(again, cl_join_guest(again, "pl0")) == CQ_GUEST_JOINED);                      /* accounts were released */
     for (int tries2 = 0; tries2 < 40; tries2++) { int z; pid_t k2[8]; z = 0; int n2 = children_of(s.pid, k2, 8, &z); if (n2 == 1 && z == 0) break; usleep(50000); }
     int zombies = -1;
     CHECK(children_of(s.pid, kids, 8, &zombies) == 1 && zombies == 0);                           /* only the lobby is left, nothing zombified */
@@ -617,7 +645,7 @@ static void test_member_disconnects_during_start(void) {
     CHECK(cs[0]->boot.n == 2 || cs[0]->boot.n == 3);                                               /* he was either already gone or still handed over */
     Client *again = NULL;
     int ok = 0;
-    for (int i = 0; i < 60 && !ok; i++) { cfree(again); again = cnew(&s); ok = call(again, cl_login(again, "dc2", "secret-pw")) == CQ_AUTH_OK; if (!ok) usleep(50000); }
+    for (int i = 0; i < 60 && !ok; i++) { cfree(again); again = cnew(&s); ok = call(again, cl_join_guest(again, "dc2")) == CQ_GUEST_JOINED; if (!ok) usleep(50000); }
     CHECK(ok);                                                                                      /* the dropped player's account is free (no ghost) */
     cl_close(cs[0], true); cl_close(cs[1], true);
     for (int i = 0; i < 80; i++) { pid_t k[8]; int z; if (children_of(s.pid, k, 8, &z) == 1) break; usleep(50000); }
@@ -654,6 +682,95 @@ static void test_many_matches_do_not_leak_descriptors(void) {
     CHECK(srv_stop(&s, SIGTERM, 5000) == 0);
 }
 
+/* ======================= NICKNAME ACROSS PROCESSES ======================= */
+static pid_t match_worker_pid(Srv *s) {
+    pid_t kids[16], lob = lobby_pid(s);
+    int n = children_of(s->pid, kids, 16, NULL);
+    for (int i = 0; i < n && i < 16; i++) if (kids[i] != lob) return kids[i];
+    return 0;
+}
+/* A fresh connection tries `name` until the result is decisive (the lobby may still be restarting). */
+static int try_name(Srv *s, const char *name, int tries) {
+    int res = 0;
+    for (int i = 0; i < tries; i++) {
+        Client *c = cnew(s);
+        if (c->connected) {
+            int r = call(c, cl_join_guest(c, name));
+            if (r == CQ_GUEST_JOINED) res = 1;
+            else if (r == CQ_ERROR && c->error_code == CQ_E_NAME_ALREADY_IN_USE) res = -1;
+        }
+        cfree(c);
+        if (res) return res;
+        usleep(50000);
+    }
+    return 0;
+}
+
+/* Waits until `name` can be taken (released by disconnect / match end): 1 = joined, 0 = still unavailable. */
+static int wait_name_free(Srv *s, const char *name, int tries) {
+    for (int i = 0; i < tries; i++) {
+        if (try_name(s, name, 1) == 1) return 1;
+        usleep(50000);
+    }
+    return 0;
+}
+
+static void test_name_reserved_during_match(void) {
+    Srv s = srv_start("--join-limit 100000");
+    Client *cs[2];
+    const int teams[2] = { 1, 2 };
+    make_room(&s, cs, 2, "mn", "Held", teams, true);
+    CHECK(call(cs[0], cl_start_match(cs[0])) == CQ_OK && wait_all(cs, 2, p_match, NULL, 8000));
+    CHECK(try_name(&s, "mn0", 3) == -1);                                                           /* still reserved inside the match worker */
+    CHECK(try_name(&s, "MN1", 3) == -1);
+    cl_close(cs[0], true); cl_close(cs[1], true);
+    CHECK(wait_name_free(&s, "mn0", 80) == 1);                                                           /* released after the match emptied */
+    CHECK(wait_name_free(&s, "mn1", 20) == 1);
+    cfree(cs[0]); cfree(cs[1]);
+    CHECK(srv_stop(&s, SIGTERM, 5000) == 0);
+}
+
+static void test_name_survives_lobby_restart(void) {
+    Srv s = srv_start("--join-limit 100000");
+    Client *cs[2];
+    const int teams[2] = { 1, 2 };
+    make_room(&s, cs, 2, "lr", "Kept", teams, true);
+    CHECK(call(cs[0], cl_start_match(cs[0])) == CQ_OK && wait_all(cs, 2, p_match, NULL, 8000));
+    pid_t lob = lobby_pid(&s);
+    CHECK(lob > 0);
+    kill(lob, SIGKILL);
+    int64_t end = cq_now_ms() + 4000;
+    while (cq_now_ms() < end && lobby_pid(&s) == lob) usleep(20000);
+    CHECK(try_name(&s, "lr0", 80) == -1);                                                          /* new lobby learned of the running match */
+    CHECK(try_name(&s, "LR1", 5) == -1);
+    CHECK(try_name(&s, "free-name", 20) == 1);                                                     /* unrelated names are unaffected */
+    CHECK(!cs[0]->closed && !cs[1]->closed);                                                       /* the match itself kept running */
+    cl_close(cs[0], true); cl_close(cs[1], true);
+    CHECK(wait_name_free(&s, "lr0", 80) == 1);                                                           /* ghost entries cleared at match end */
+    cfree(cs[0]); cfree(cs[1]);
+    CHECK(srv_stop(&s, SIGTERM, 5000) == 0);
+}
+
+static void test_name_released_on_match_worker_crash(void) {
+    Srv s = srv_start("--join-limit 100000");
+    Client *cs[2];
+    const int teams[2] = { 1, 2 };
+    make_room(&s, cs, 2, "mc", "Crash", teams, true);
+    CHECK(call(cs[0], cl_start_match(cs[0])) == CQ_OK && wait_all(cs, 2, p_match, NULL, 8000));
+    pid_t mw = match_worker_pid(&s);
+    CHECK(mw > 0);
+    CHECK(try_name(&s, "mc0", 3) == -1);
+    kill(mw, SIGKILL);
+    CHECK(wait_all(cs, 2, p_closed, NULL, 4000));                                                  /* players are cut off with the worker */
+    CHECK(wait_name_free(&s, "mc0", 80) == 1);                                                           /* registry entries released, no leak */
+    CHECK(wait_name_free(&s, "mc1", 20) == 1);
+    int z = 0, n = 0;
+    for (int i = 0; i < 40; i++) { pid_t k[16]; n = children_of(s.pid, k, 16, &z); if (z == 0) break; usleep(50000); }
+    CHECK(z == 0 && n >= 1);                                                                       /* crashed worker reaped */
+    cfree(cs[0]); cfree(cs[1]);
+    CHECK(srv_stop(&s, SIGTERM, 5000) == 0);
+}
+
 static void test_lobby_crash_is_recoverable(void) {
     Srv s = srv_start("");
     Client *a = login_as(&s, "alice"), *b = login_as(&s, "bobby");
@@ -668,7 +785,7 @@ static void test_lobby_crash_is_recoverable(void) {
     for (int i = 0; i < 60 && !ok; i++) {
         cfree(c);
         c = cnew(&s);
-        ok = c->connected && call(c, cl_login(c, "alice", "secret-pw")) == CQ_AUTH_OK;               /* accounts live in the database */
+        ok = c->connected && call(c, cl_join_guest(c, "alice")) == CQ_GUEST_JOINED;               /* accounts live in the database */
         if (!ok) usleep(50000);
     }
     CHECK(ok);
@@ -693,9 +810,11 @@ static void test_shutdown_with_running_match(void) {
 int main(int argc, char **argv) {
     if (argc > 1) g_filter = argv[1];
     signal(SIGPIPE, SIG_IGN);
-    RUN(test_register_login_logout);
-    RUN(test_lobby_requires_login);
-    RUN(test_login_rate_limit);
+    RUN(test_guest_join_leave);
+    RUN(test_guest_invalid_names);
+    RUN(test_lobby_requires_session);
+    RUN(test_concurrent_same_name);
+    RUN(test_join_rate_limit);
     RUN(test_malformed_requests);
     RUN(test_rooms_create_join_leave);
     RUN(test_room_full_and_empty_room_removed);
@@ -710,6 +829,9 @@ int main(int argc, char **argv) {
     RUN(test_member_disconnects_during_start);
     RUN(test_many_matches_do_not_leak_descriptors);
     RUN(test_lobby_crash_is_recoverable);
+    RUN(test_name_reserved_during_match);
+    RUN(test_name_survives_lobby_restart);
+    RUN(test_name_released_on_match_worker_crash);
     RUN(test_shutdown_with_running_match);
     TEST_END();
 }

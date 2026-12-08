@@ -4,11 +4,11 @@
 # movement of one client is visible on the others, and chat is closed after the match ends. Needs tmux. (Sixel is NOT exercised.)
 set -u
 cd "$(dirname "$0")/.."
-PORT=${PORT:-5598}; DB=build/ui-mp-$$.db; rm -f "$DB"
-build/cq_server --port $PORT --pwhash-fast --db "$DB" --tick-ms 1000 --match-ms ${MATCH_MS:-45000} --move-cooldown-ms 0 >/dev/null 2>build/ui-mp-server.log &
+PORT=${PORT:-5598}
+build/cq_server --port $PORT --tick-ms 1000 --match-ms ${MATCH_MS:-45000} --move-cooldown-ms 0 >/dev/null 2>build/ui-mp-server.log &
 SRV=$!
 S="cqa cqb cqc"
-trap 'kill $SRV 2>/dev/null; for s in $S; do tmux kill-session -t $s 2>/dev/null; done; rm -f "$DB"' EXIT
+trap 'kill $SRV 2>/dev/null; for s in $S; do tmux kill-session -t $s 2>/dev/null; done; true' EXIT
 sleep 0.5
 for s in $S; do tmux new-session -d -s $s -x 120 -y 40 "build/cq_term --port $PORT --renderer=halfblock"; done
 k() { tmux send-keys -t "$1" "${@:2}"; }
@@ -18,7 +18,7 @@ has() { scr "$1" | grep -q "$2"; }
 show() { echo "=============== $1 ($2) ==============="; scr "$1" | sed 's/[▀▄█▌▐░▒▓]/ /g; s/[[:space:]]*$//' | grep -vE '^[│ ]*$'; }
 FAIL=0; ok() { if "$@"; then echo "  [OK]   $*"; else echo "  [FAIL] $*"; FAIL=1; fi; }
 nok() { if "$@"; then echo "  [FAIL] (không được xuất hiện) $*"; FAIL=1; else echo "  [OK]   (không xuất hiện) $*"; fi; }
-login() { k "$1" Down; k "$1" Enter; w; k "$1" -l "$2"; k "$1" Enter; k "$1" -l secret-pw; k "$1" Enter; w 1.2; }
+login() { k "$1" -l "$2"; k "$1" Enter; w 1.2; }
 w 2.5
 login cqa alice06; login cqb bobby06; login cqc carol06
 k cqa c; w; k cqa -l "Chat Room"; k cqa Enter; w 1

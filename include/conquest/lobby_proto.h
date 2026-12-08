@@ -37,15 +37,18 @@ typedef struct { uint32_t user_id; uint8_t team, x, y; char name[LB_USER_MAX + 1
 typedef struct { uint32_t match_id; uint8_t n; LbPlayer p[LB_ROOM_CAP]; } LbBootstrap;
 
 /* Input rules. Used by the server to validate and by the client for early feedback. */
-bool lb_valid_username(const char *s, size_t len);   /* [A-Za-z0-9_]{LB_USER_MIN..LB_USER_MAX} */
-bool lb_valid_password(const char *s, size_t len);   /* LB_PASS_MIN..LB_PASS_MAX printable bytes */
+/* Nickname: cắt khoảng trắng đầu/cuối, UTF-8 hợp lệ (chỉ BMP), 3..20 ký tự, chỉ chữ (Latin, Latin mở rộng/tiếng Việt, Hy Lạp, Cyrillic),
+ * chữ số, '_', '-' và dấu cách; không ký tự điều khiển/ANSI/bidi. Ghi tên đã chuẩn hóa vào out (LB_USER_MAX + 1 byte). */
+bool lb_normalize_name(const char *in, size_t len, char out[LB_USER_MAX + 1]);
+/* Khóa so sánh tên: không phân biệt hoa/thường với ASCII, Latin-1 và chữ Việt (Đ/đ, Ạ/ạ ...). Hai tên cùng khóa = trùng tên. */
+void lb_name_key(const char *name, char key[LB_USER_MAX + 1]);
 bool lb_valid_room_name(const char *s, size_t len);  /* LB_ROOM_NAME_MIN..MAX, no control characters */
 
 /* Every pack function returns the payload length, or 0 if `cap` is too small / a field is too long. */
-size_t lb_pack_credentials(uint8_t *out, size_t cap, const char *user, const char *pass);
-bool lb_unpack_credentials(const uint8_t *p, size_t n, char user[LB_USER_MAX + 1], char pass[LB_PASS_MAX + 1], size_t *ulen, size_t *plen);
-size_t lb_pack_auth_ok(uint8_t *out, size_t cap, uint32_t user_id, const char *name);
-bool lb_unpack_auth_ok(const uint8_t *p, size_t n, uint32_t *user_id, char name[LB_USER_MAX + 1]);
+size_t lb_pack_guest_join(uint8_t *out, size_t cap, const char *name);                                  /* GUEST_JOIN: str nickname */
+bool lb_unpack_guest_join(const uint8_t *p, size_t n, char name[LB_USER_MAX + 1], size_t *len);
+size_t lb_pack_guest_joined(uint8_t *out, size_t cap, uint32_t player_id, const char *name);           /* GUEST_JOINED: u32 player_id + str name */
+bool lb_unpack_guest_joined(const uint8_t *p, size_t n, uint32_t *player_id, char name[LB_USER_MAX + 1]);
 size_t lb_pack_room_list(uint8_t *out, size_t cap, const LbRoomInfo *rooms, int count);
 /* Returns the number of rooms decoded (<= max), or -1 if malformed. */
 int lb_unpack_room_list(const uint8_t *p, size_t n, LbRoomInfo *rooms, int max);

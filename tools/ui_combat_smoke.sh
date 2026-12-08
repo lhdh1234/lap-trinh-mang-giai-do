@@ -5,11 +5,11 @@
 # Run from the project root: tools/ui_combat_smoke.sh   (Sixel is NOT exercised: tmux has no Sixel support.)
 set -u
 cd "$(dirname "$0")/.."
-PORT=${PORT:-5597}; DB=build/ui-combat-$$.db; rm -f "$DB"
+PORT=${PORT:-5597}
 MATCH_MS=${MATCH_MS:-110000}
-build/cq_server --port $PORT --pwhash-fast --db "$DB" --tick-ms 1000 --match-ms $MATCH_MS --move-cooldown-ms 0 >/dev/null 2>build/ui-combat-server.log &
+build/cq_server --port $PORT --tick-ms 1000 --match-ms $MATCH_MS --move-cooldown-ms 0 >/dev/null 2>build/ui-combat-server.log &
 SRV=$!
-trap 'kill $SRV 2>/dev/null; tmux kill-session -t cqa 2>/dev/null; tmux kill-session -t cqb 2>/dev/null; rm -f "$DB"' EXIT
+trap 'kill $SRV 2>/dev/null; tmux kill-session -t cqa 2>/dev/null; tmux kill-session -t cqb 2>/dev/null; true' EXIT
 sleep 0.5
 for s in cqa cqb; do tmux new-session -d -s $s -x 120 -y 40 "build/cq_term --port $PORT --renderer=halfblock"; done
 k() { tmux send-keys -t "$1" "${@:2}"; }
@@ -30,8 +30,8 @@ solve() {
 }
 FAIL=0; ok() { if "$@"; then echo "  [OK]   $*"; else echo "  [FAIL] $*"; FAIL=1; fi; }
 w 1
-k cqa Down; k cqa Enter; w; k cqa -l alice05; k cqa Enter; k cqa -l secret-pw; k cqa Enter; w 1.2
-k cqb Down; k cqb Enter; w; k cqb -l bobby05; k cqb Enter; k cqb -l secret-pw; k cqb Enter; w 1.2
+k cqa -l alice05; k cqa Enter; w 1.2
+k cqb -l bobby05; k cqb Enter; w 1.2
 k cqa c; w; k cqa -l "Iron Keep"; k cqa Enter; w 1
 k cqb Enter; w 1
 k cqa t; w; k cqa 1; w; k cqa Escape; w; k cqb t; w; k cqb 2; w; k cqb Escape; w
